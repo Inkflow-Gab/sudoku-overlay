@@ -16,22 +16,23 @@ An Android floating scanner + offline Sudoku solver, tuned for Sudoku.com / Easy
 - **Screen capture (MediaProjection)** – consent per session; captures are taken with overlay windows hidden and stay on-device.
 - **Accessibility (optional)** – only for auto-fill taps, Undo, and reading the game's number-pad buttons and mistake counter.
 
-## Build
+## Download & build
 
-The APK is built by GitHub Actions on pushes to `main`, pull requests, and manual runs (`workflow_dispatch`).
-Download `sudoku-overlay-debug-apk` from the workflow run's Artifacts section.
+- **Direct `.apk` (no unzip):** grab `sudoku-overlay-v<version>.apk` from [**Releases**](../../releases). Pushing a `v*` tag — or running **Actions → Build APK → Run workflow** with **Publish a GitHub Release with a direct .apk download** checked — builds the APK and attaches the raw `.apk` to `v<versionName>` (branch builds are marked pre-release).
+- **CI runs without a release** (pull requests / `main` pushes): download `sudoku-overlay-debug-apk` from the workflow run's **Artifacts** section (GitHub wraps Actions artifacts in a `.zip`).
 
 To build locally (Android SDK 35, JDK 17, Gradle 8.9 — no wrapper is checked in):
 
 ```bash
 gradle :app:assembleDebug
+# output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Debug builds use `keystore/debug.keystore` (`stableDebug`), so updates install in place over earlier debug builds.
 
 ## Using it
 
-1. Install `app-debug.apk`, open **Sudoku Overlay**, and grant **Display over other apps**.
+1. Download `sudoku-overlay-v1.7.apk` from [Releases](../../releases/tag/v1.7), install it, open **Sudoku Overlay**, and grant **Display over other apps**. (On Android, allow installs from your browser/file manager if prompted.)
 2. (Optional) Enable **Sudoku Overlay** in **Settings → Accessibility** for auto-fill.
 3. Tap **Start overlay** → allow screen capture → choose **Entire screen**.
 4. Open your Sudoku game with the full 9×9 board visible (turning Notes / Auto-notes off gives the cleanest scan).
