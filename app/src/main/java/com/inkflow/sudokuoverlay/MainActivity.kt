@@ -167,6 +167,7 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("Good to know"))
         root.addView(note(
             "• Works with selected-cell / row / column highlights, blue player digits vs dark givens, thick 3×3 borders, faint inner lines and missing outer borders.\n" +
+            "• v1.8 reads crisp digit shapes first (often well under a second) and only calls OCR for uncertain cells; Fill taps faster and checks accessibility trees off the main thread.\n" +
             "• Highlights, blue player digits and thick 3×3 borders are handled per cell; strict scans reject conflicts or ambiguous boards instead of guessing.\n" +
             "• Fill answers re-reads the board every time, fills cell by cell and checks the result afterward, retrying cells that stayed empty.\n" +
             "• If the mistake counter goes up, Fill stops immediately and taps Undo.\n" +
@@ -176,7 +177,7 @@ class MainActivity : Activity() {
         ))
 
         root.addView(TextView(this).apply {
-            text = "Sudoku Overlay v1.7 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
+            text = "Sudoku Overlay v1.8 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
             textSize = 12f
             setTextColor(0xFF64748B.toInt())
             setPadding(0, dp(20f), 0, 0)

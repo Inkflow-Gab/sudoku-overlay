@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
  * Optional accessibility service used only by the Fill (auto-play) button.
@@ -27,6 +28,10 @@ class AutoFillService : AccessibilityService() {
         @Volatile
         var instance: AutoFillService? = null
             private set
+
+        private val MISTAKE_SLASH = Regex("(\\d+)\\s*/\\s*(\\d+)")
+        private val FIRST_NUMBER = Regex("(\\d+)")
+        private val VALUE_ONLY = Regex("(\\d+)\\s*/\\s*\\d+")
 
         fun isServiceEnabled(context: Context): Boolean {
             val manager = context.getSystemService(AccessibilityManager::class.java) ?: return false
@@ -88,7 +93,7 @@ class AutoFillService : AccessibilityService() {
         val bounds = displayBounds()
         val excluded = Rect(board).apply { inset(-dp(3f).toInt(), -dp(3f).toInt()) }
         val nodes = mutableListOf<PadNode>()
-        collectPadNodes(root, 0, excluded, bounds.width(), bounds.height(), nodes)
+        collectPadNodes(root, 0, excluded, bounds.width(), bounds.height(), intArrayOf(450), nodes)
         if (nodes.size < 9) return null
         return selectPadRow(nodes) ?: selectGridPad(nodes)
     }
@@ -99,19 +104,25 @@ class AutoFillService : AccessibilityService() {
         return findNumberPad(Rect(0, 0, bounds.width(), gridBottom))
     }
 
-    /** Reads the game's "Mistakes: 0/3" counter, or null when it isn't exposed. */
+    /**
+     * Reads the game's "Mistakes: 0/3" counter, or null when it isn't exposed.
+     * Display metrics are queried once per call (never per node) and traversal is
+     * budgeted so per-cell checks stay cheap on the accessibility main thread.
+     */
     fun readMistakes(): Int? {
         val root = rootInActiveWindow ?: return null
-        return findMistakes(root, 0)
+        val maxTop = (displayBounds().height() * 0.35f).toInt()
+        return findMistakes(root, 0, maxTop, intArrayOf(300))
     }
 
     /** Taps the game's Undo button if it can be found. */
     suspend fun clickUndo(): Boolean {
         val root = rootInActiveWindow ?: return false
-        val node = findNodeWithText(root, "undo", 0) ?: return false
+        val node = findNodeWithText(root, "undo", 0, intArrayOf(350)) ?: return false
         var target: AccessibilityNodeInfo? = node
-        while (target != null && !target.isClickable) target = target.parent
-        if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+        var hops = 0
+        while (target != null && !target.isClickable && hops++ < 6) target = target.parent
+        if (target != null && target.isClickable && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             return true
         }
         val rect = Rect()
@@ -126,28 +137,32 @@ class AutoFillService : AccessibilityService() {
         board: Rect,
         screenW: Int,
         screenH: Int,
+        budget: IntArray,
         out: MutableList<PadNode>
     ) {
-        if (node == null || depth > 40) return
+        if (node == null || depth > 32 || budget[0] <= 0) return
+        budget[0]--
         if (!node.isVisibleToUser) return
 
-        val texts = listOfNotNull(
-            node.text?.toString(),
-            node.contentDescription?.toString()
-        )
-        for (raw in texts) {
-            val digit = parseDigit(raw) ?: continue
-            val rect = Rect()
-            node.getBoundsInScreen(rect)
-            if (board.contains(rect.centerX(), rect.centerY())) continue
-            if (rect.left < -40 || rect.top < -40) continue
-            if (rect.right > screenW + 40 || rect.bottom > screenH + 40) continue
-            if (rect.width() < 4 || rect.height() < 10) continue
-            out.add(PadNode(digit, rect.exactCenterX(), rect.exactCenterY(), rect.width(), rect.height()))
+        val label = node.text?.toString()
+        val description = node.contentDescription?.toString()
+        if (label != null || description != null) {
+            val texts = listOfNotNull(label, description)
+            for (raw in texts) {
+                val digit = parseDigit(raw) ?: continue
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (board.contains(rect.centerX(), rect.centerY())) continue
+                if (rect.left < -40 || rect.top < -40) continue
+                if (rect.right > screenW + 40 || rect.bottom > screenH + 40) continue
+                if (rect.width() < 4 || rect.height() < 10) continue
+                out.add(PadNode(digit, rect.exactCenterX(), rect.exactCenterY(), rect.width(), rect.height()))
+            }
         }
 
         for (i in 0 until node.childCount) {
-            collectPadNodes(node.getChild(i), depth + 1, board, screenW, screenH, out)
+            if (budget[0] <= 0) return
+            collectPadNodes(node.getChild(i), depth + 1, board, screenW, screenH, budget, out)
         }
     }
 
@@ -274,59 +289,66 @@ class AutoFillService : AccessibilityService() {
         return best
     }
 
-    private fun findMistakes(node: AccessibilityNodeInfo?, depth: Int): Int? {
-        if (node == null || depth > 40) return null
+    private fun findMistakes(
+        node: AccessibilityNodeInfo?,
+        depth: Int,
+        maxTop: Int,
+        budget: IntArray
+    ): Int? {
+        if (node == null || depth > 32 || budget[0] <= 0) return null
+        budget[0]--
         if (!node.isVisibleToUser) return null
-        val texts = listOfNotNull(
-            node.text?.toString(),
-            node.contentDescription?.toString()
-        )
-        val screenH = displayBounds().height()
-        for (raw in texts) {
-            if (raw.contains("mistake", ignoreCase = true)) {
-                val combined = buildString {
-                    append(raw)
-                    val parent = node.parent
-                    if (parent != null) {
-                        for (i in 0 until parent.childCount) {
-                            val child = parent.getChild(i) ?: continue
-                            child.text?.toString()?.let { append(' ').append(it) }
-                            child.contentDescription?.toString()?.let { append(' ').append(it) }
+        val label = node.text?.toString()
+        val description = node.contentDescription?.toString()
+        if (label != null || description != null) {
+            val texts = listOfNotNull(label, description)
+            for (raw in texts) {
+                if (raw.contains("mistake", ignoreCase = true)) {
+                    val combined = buildString {
+                        append(raw)
+                        val parent = node.parent
+                        if (parent != null) {
+                            val siblings = min(12, parent.childCount)
+                            for (i in 0 until siblings) {
+                                val child = parent.getChild(i) ?: continue
+                                child.text?.toString()?.let { append(' ').append(it) }
+                                child.contentDescription?.toString()?.let { append(' ').append(it) }
+                            }
                         }
                     }
+                    val slash = MISTAKE_SLASH.find(combined)
+                    if (slash != null) {
+                        val value = slash.groupValues[1].toIntOrNull()
+                        if (value != null && value in 0..3) return value
+                    }
+                    val labelIndex = combined.indexOf("mistake", ignoreCase = true)
+                    val afterLabel = if (labelIndex >= 0) {
+                        combined.substring(labelIndex + "mistake".length)
+                    } else {
+                        combined
+                    }
+                    val number = FIRST_NUMBER.find(afterLabel)?.value?.toIntOrNull()
+                    if (number != null && number in 0..3) return number
                 }
-                val slash = Regex("(\\d+)\\s*/\\s*(\\d+)").find(combined)
-                if (slash != null) {
-                    val value = slash.groupValues[1].toIntOrNull()
-                    if (value != null && value in 0..3) return value
-                }
-                val labelIndex = combined.indexOf("mistake", ignoreCase = true)
-                val afterLabel = if (labelIndex >= 0) {
-                    combined.substring(labelIndex + "mistake".length)
-                } else {
-                    combined
-                }
-                val number = Regex("(\\d+)")
-                    .find(afterLabel)
-                    ?.value
-                    ?.toIntOrNull()
-                if (number != null && number in 0..3) return number
-            }
 
-            // Some games split the label and the value into separate nodes.
-            val valueOnly = Regex("^\\s*(\\d+)\\s*/\\s*\\d+\\s*$").find(raw)
-            if (valueOnly != null) {
-                val rect = Rect()
-                node.getBoundsInScreen(rect)
-                val value = valueOnly.groupValues[1].toIntOrNull()
-                if (value != null && value in 0..3 && rect.top in 0..(screenH * 0.35f).toInt()) {
-                    return value
+                // Some games split the label and the value into separate nodes.
+                if (raw.length <= 10) {
+                    val valueOnly = VALUE_ONLY.matchEntire(raw.trim())
+                    if (valueOnly != null) {
+                        val value = valueOnly.groupValues[1].toIntOrNull()
+                        if (value != null && value in 0..3) {
+                            val rect = Rect()
+                            node.getBoundsInScreen(rect)
+                            if (rect.top in 0..maxTop) return value
+                        }
+                    }
                 }
             }
         }
 
         for (i in 0 until node.childCount) {
-            findMistakes(node.getChild(i), depth + 1)?.let { return it }
+            if (budget[0] <= 0) return null
+            findMistakes(node.getChild(i), depth + 1, maxTop, budget)?.let { return it }
         }
         return null
     }
@@ -334,9 +356,11 @@ class AutoFillService : AccessibilityService() {
     private fun findNodeWithText(
         node: AccessibilityNodeInfo?,
         needle: String,
-        depth: Int
+        depth: Int,
+        budget: IntArray
     ): AccessibilityNodeInfo? {
-        if (node == null || depth > 40) return null
+        if (node == null || depth > 32 || budget[0] <= 0) return null
+        budget[0]--
         if (!node.isVisibleToUser) return null
         val text = node.text?.toString()
         val description = node.contentDescription?.toString()
@@ -346,7 +370,8 @@ class AutoFillService : AccessibilityService() {
             return node
         }
         for (i in 0 until node.childCount) {
-            findNodeWithText(node.getChild(i), needle, depth + 1)?.let { return it }
+            if (budget[0] <= 0) return null
+            findNodeWithText(node.getChild(i), needle, depth + 1, budget)?.let { return it }
         }
         return null
     }
@@ -371,12 +396,14 @@ class AutoFillService : AccessibilityService() {
 
     /**
      * Dispatches a tap and waits for the system to finish it, so the next tap is
-     * never sent while the game is still handling the previous one.
+     * never sent while the game is still handling the previous one. An 18ms press
+     * is well above a 1-frame touch down/up pair without the old 45ms hold.
      */
-    suspend fun tap(x: Float, y: Float): Boolean = suspendCancellableCoroutine { continuation ->
+    suspend fun tap(x: Float, y: Float, durationMs: Long = 18L): Boolean =
+        suspendCancellableCoroutine { continuation ->
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 45L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(12L, 60L)))
             .build()
         val callback = object : AccessibilityService.GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {

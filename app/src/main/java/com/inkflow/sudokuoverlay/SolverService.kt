@@ -224,6 +224,7 @@ class SolverService : Service() {
                 updateDisplayBounds()
                 showOverlays()
                 loadPad()
+                scope.launch(Dispatchers.Default) { DigitTemplates.get() }
                 setStatus("Ready · tap Scan", MUTED)
                 refreshUi()
                 return START_NOT_STICKY
@@ -1190,7 +1191,7 @@ class SolverService : Service() {
 
         setWindowsHidden(true)
         scanJob = scope.launch {
-            delay(95)
+            delay(70)
             var bitmap: Bitmap? = null
             var result: GridReader.Result? = null
             var imageBox: Rect? = null
@@ -1210,12 +1211,15 @@ class SolverService : Service() {
                         val boxInImage = scaleBoxToImage(box, shot.width, shot.height)
                         imageBox = boxInImage
                         result = withContext(Dispatchers.Default) { reader.read(shot, boxInImage) }
-                        if (result?.error == null && result?.puzzle != null) break
+                        val done = result
+                        // Only re-capture when the frame/grid itself failed. Re-running a full
+                        // OCR+solve on an already-snapped board just doubled scan latency.
+                        if (done != null && done.snapped) break
                     }
                     attempt++
                     if (attempt < 2) {
-                        setStatus("Reading again…", CYAN)
-                        delay(240)
+                        setStatus("Capturing again…", CYAN)
+                        delay(140)
                     }
                 }
 
@@ -1274,8 +1278,9 @@ class SolverService : Service() {
                     renderRect.right.roundToInt(),
                     renderRect.bottom.roundToInt()
                 )
-                val livePad = AutoFillService.instance?.findNumberPad(screenGrid)
-                    ?.takeIf { it.size == 9 }
+                val livePad = AutoFillService.instance?.let { service ->
+                    withContext(Dispatchers.Default) { service.findNumberPad(screenGrid) }
+                }?.takeIf { it.size == 9 }
                 val autoPad = if (livePad == null) {
                     withContext(Dispatchers.Default) {
                         reader.detectNumberPad(shot, read.gridRect ?: boxInImage)
@@ -1487,20 +1492,24 @@ class SolverService : Service() {
         fillJob = scope.launch {
             var doneCount = 0
             try {
-                val liveMistakes = accessibility.readMistakes()
+                val liveMistakes = withContext(Dispatchers.Default) { accessibility.readMistakes() }
                 var baseline = liveMistakes ?: readMistakesFromScreen(boardRect.top)
                 val fastGuard = liveMistakes != null
                 if (baseline != null && baseline >= 3) {
                     failScan("No mistakes left · start a new game")
                     return@launch
                 }
+                // ~205-245ms per cell+digit pair (plus gesture completion), roughly half
+                // the old cadence while still letting Easybrain commit each selection.
+                val cellSettleMs = if (fastGuard) 85L else 105L
+                val digitSettleMs = if (fastGuard) 55L else 75L
 
                 val cellW = box.width() / 9f
                 val cellH = box.height() / 9f
                 var currentPad = pad
                 for ((index, value) in empties) {
-                    if (usingLivePad && doneCount > 0 && doneCount % 6 == 0) {
-                        accessibility.findNumberPad(boardRect)
+                    if (usingLivePad && doneCount > 0 && doneCount % 10 == 0) {
+                        withContext(Dispatchers.Default) { accessibility.findNumberPad(boardRect) }
                             ?.takeIf { it.size == 9 }
                             ?.let { currentPad = it }
                     }
@@ -1511,23 +1520,23 @@ class SolverService : Service() {
                     if (!tapWithRetry(accessibility, cellX, cellY)) {
                         throw IllegalStateException("tap was blocked")
                     }
-                    delay(170)
+                    delay(cellSettleMs)
                     val padPoint = currentPad[value]
                         ?: throw IllegalStateException("missing pad button $value")
                     if (!tapWithRetry(accessibility, padPoint.x, padPoint.y)) {
                         throw IllegalStateException("tap was blocked")
                     }
-                    delay(115)
+                    delay(digitSettleMs)
                     doneCount++
                     setFillProgress(doneCount, total)
-                    if (doneCount % 3 == 0 || doneCount == total) {
+                    if (doneCount % 5 == 0 || doneCount == total) {
                         setStatus("Filling $doneCount/$total…", CYAN)
                     }
 
-                    val shouldCheck = fastGuard || doneCount % 2 == 0 || doneCount == total
+                    val shouldCheck = fastGuard || doneCount % 4 == 0 || doneCount == total
                     if (shouldCheck) {
-                        val current = accessibility.readMistakes()
-                            ?: readMistakesFromScreen(boardRect.top)
+                        val live = withContext(Dispatchers.Default) { accessibility.readMistakes() }
+                        val current = live ?: if (!fastGuard) readMistakesFromScreen(boardRect.top) else null
                         if (current != null) {
                             if (baseline == null) {
                                 baseline = current
@@ -1548,7 +1557,7 @@ class SolverService : Service() {
                 var verifiedBoard: IntArray? = null
                 var remaining: IntArray? = null
                 for (round in 0 until 2) {
-                    delay(if (round == 0) 180 else 220)
+                    delay(if (round == 0) 130 else 170)
                     val shot = captureClean() ?: break
                     val check = try {
                         withContext(Dispatchers.Default) {
@@ -1581,7 +1590,7 @@ class SolverService : Service() {
                     }
                     setStatus("Retrying ${emptyCells.size} cell(s)…", CYAN)
                     if (usingLivePad) {
-                        accessibility.findNumberPad(boardRect)
+                        withContext(Dispatchers.Default) { accessibility.findNumberPad(boardRect) }
                             ?.takeIf { it.size == 9 }
                             ?.let { currentPad = it }
                     }
@@ -1589,10 +1598,10 @@ class SolverService : Service() {
                         val cellX = box.left + (i % 9 + 0.5f) * cellW
                         val cellY = box.top + (i / 9 + 0.5f) * cellH
                         if (!tapWithRetry(accessibility, cellX, cellY)) break
-                        delay(170)
+                        delay(cellSettleMs + 15L)
                         val point = currentPad[solved[i]] ?: break
                         if (!tapWithRetry(accessibility, point.x, point.y)) break
-                        delay(115)
+                        delay(digitSettleMs + 15L)
                     }
                 }
                 when {
@@ -1632,9 +1641,9 @@ class SolverService : Service() {
     }
 
     private suspend fun tapWithRetry(accessibility: AutoFillService, x: Float, y: Float): Boolean {
-        if (withTimeoutOrNull(1500) { accessibility.tap(x, y) } == true) return true
-        delay(70)
-        return withTimeoutOrNull(1500) { accessibility.tap(x, y) } == true
+        if (withTimeoutOrNull(1_200L) { accessibility.tap(x, y) } == true) return true
+        delay(45)
+        return withTimeoutOrNull(1_200L) { accessibility.tap(x, y) } == true
     }
 
     private suspend fun readMistakesFromScreen(gridTop: Int): Int? {

@@ -1178,15 +1178,19 @@ object BoardDetector {
         gray: IntArray,
         width: Int,
         height: Int,
-        grid: Grid
+        grid: Grid,
+        glyphs: Array<DigitShape.Glyph?>? = null
     ): Array<CellInk> {
+        glyphs?.fill(null)
         return Array(81) { index ->
-            analyzeCell(pixels, gray, width, height, grid, index / 9, index % 9)
+            analyzeCell(pixels, gray, width, height, grid, index / 9, index % 9, glyphs)
         }
     }
 
     private class Component(
+        var id: Int = 0,
         var area: Int = 0,
+        var ownArea: Int = 0,
         var minX: Int = Int.MAX_VALUE,
         var maxX: Int = -1,
         var minY: Int = Int.MAX_VALUE,
@@ -1206,8 +1210,11 @@ object BoardDetector {
         height: Int,
         grid: Grid,
         row: Int,
-        col: Int
+        col: Int,
+        glyphs: Array<DigitShape.Glyph?>? = null
     ): CellInk {
+        val glyphIndex = row * 9 + col
+        if (glyphs != null && glyphIndex in glyphs.indices) glyphs[glyphIndex] = null
         val left = grid.cols[col]
         val right = grid.cols[col + 1]
         val top = grid.rows[row]
@@ -1282,6 +1289,8 @@ object BoardDetector {
         val threshold = max(17.0, mad * 4.5 + 8.0)
 
         val ink = BooleanArray(count)
+        val soft = if (glyphs != null) FloatArray(count) else null
+        val softScale = max(8.0, threshold * 1.35)
         var inkPixels = 0
         for (i in 0 until count) {
             val lumDelta = (lum[i] - bg) * polarity
@@ -1299,6 +1308,7 @@ object BoardDetector {
             if (effective >= threshold) {
                 ink[i] = true
                 inkPixels++
+                soft?.set(i, ((effective - threshold * 0.35) / softScale).coerceIn(0.25, 1.0).toFloat())
             }
         }
         val inkRatio = inkPixels.toDouble() / count
@@ -1312,6 +1322,8 @@ object BoardDetector {
 
         val visited = BooleanArray(count)
         val queue = IntArray(count)
+        val labels = if (glyphs != null) IntArray(count) else null
+        var nextComponentId = 1
         val minComponentArea = max(3, (count * 0.0009).roundToInt())
         val components = mutableListOf<Component>()
         for (start in 0 until count) {
@@ -1320,7 +1332,9 @@ object BoardDetector {
             var tail = 0
             queue[tail++] = start
             visited[start] = true
-            val comp = Component()
+            val compId = nextComponentId++
+            val comp = Component(id = compId)
+            if (labels != null) labels[start] = compId
             while (head < tail) {
                 val cur = queue[head++]
                 val cx = cur % boxW
@@ -1342,6 +1356,7 @@ object BoardDetector {
                         val next = rowBase + nx
                         if (ink[next] && !visited[next]) {
                             visited[next] = true
+                            if (labels != null) labels[next] = compId
                             queue[tail++] = next
                         }
                     }
@@ -1358,6 +1373,7 @@ object BoardDetector {
                 inkPixels -= comp.area
                 continue
             }
+            comp.ownArea = comp.area
             components.add(comp)
         }
         val cleanInkRatio = inkPixels.toDouble() / count
@@ -1401,6 +1417,34 @@ object BoardDetector {
         val mainH = (main.maxY - main.minY + 1) / ch
         val mainW = (main.maxX - main.minX + 1) / cw
         val share = main.area.toDouble() / inkPixels
+        // Shape descriptors use the largest *unmerged* component so nearby notes
+        // or confetti within mergeGap cannot fuse into a digit's silhouette.
+        if (glyphs != null && labels != null && soft != null && glyphIndex in glyphs.indices &&
+            components.isNotEmpty()
+        ) {
+            val raw = components.maxByOrNull { it.ownArea }!!
+            val rawH = (raw.maxY - raw.minY + 1) / ch
+            val rawW = (raw.maxX - raw.minX + 1) / cw
+            val rawShare = raw.ownArea.toDouble() / inkPixels
+            if (rawH >= 0.27 && rawH <= 0.90 && rawW <= 0.85 && rawShare >= 0.55) {
+                val belongs = IntArray(nextComponentId) { it }
+                glyphs[glyphIndex] = DigitShape.rasterizeComponent(
+                    labels = labels,
+                    belongs = belongs,
+                    rootId = raw.id,
+                    soft = soft,
+                    boxW = boxW,
+                    boxH = boxH,
+                    minX = raw.minX,
+                    maxX = raw.maxX,
+                    minY = raw.minY,
+                    maxY = raw.maxY,
+                    area = raw.ownArea,
+                    cw = cw,
+                    ch = ch
+                )
+            }
+        }
         val absCx = x0 + main.cx
         val absCy = y0 + main.cy
         val offset = hypot((absCx - (left + right) / 2.0) / cw, (absCy - (top + bottom) / 2.0) / ch)
