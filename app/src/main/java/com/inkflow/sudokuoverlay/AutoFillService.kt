@@ -236,8 +236,14 @@ class AutoFillService : AccessibilityService() {
                     val value = slash.groupValues[1].toIntOrNull()
                     if (value != null && value in 0..3) return value
                 }
+                val labelIndex = combined.indexOf("mistake", ignoreCase = true)
+                val afterLabel = if (labelIndex >= 0) {
+                    combined.substring(labelIndex + "mistake".length)
+                } else {
+                    combined
+                }
                 val number = Regex("(\\d+)")
-                    .find(combined.substringAfter("mistake", "", ignoreCase = true))
+                    .find(afterLabel)
                     ?.value
                     ?.toIntOrNull()
                 if (number != null && number in 0..3) return number

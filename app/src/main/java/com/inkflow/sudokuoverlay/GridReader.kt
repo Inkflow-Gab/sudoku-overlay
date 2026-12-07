@@ -484,13 +484,13 @@ class GridReader(context: Context) : Closeable {
             val lower = raw.lowercase()
             val mistakeIndex = lower.indexOf("mistake")
             if (mistakeIndex >= 0) {
-                val after = raw.substring(mistakeIndex)
+                val after = raw.substring(mistakeIndex + "mistake".length)
                 val slash = Regex("(\\d+)\\s*/\\s*(\\d+)").find(after)
                 if (slash != null) {
                     return slash.groupValues[1].toIntOrNull()?.takeIf { it in 0..3 }
                 }
                 val number = Regex("(\\d+)")
-                    .find(after.substringAfter("mistake", "", ignoreCase = true))
+                    .find(after)
                     ?.value
                     ?.toIntOrNull()
                 if (number != null) return number.takeIf { it in 0..3 }
