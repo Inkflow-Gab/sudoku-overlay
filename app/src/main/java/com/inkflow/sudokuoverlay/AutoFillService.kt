@@ -216,6 +216,7 @@ class AutoFillService : AccessibilityService() {
 
     private fun findMistakes(node: AccessibilityNodeInfo?, depth: Int): Int? {
         if (node == null || depth > 40) return null
+        if (!node.isVisibleToUser) return null
         val texts = listOfNotNull(
             node.text?.toString(),
             node.contentDescription?.toString()
@@ -276,6 +277,7 @@ class AutoFillService : AccessibilityService() {
         depth: Int
     ): AccessibilityNodeInfo? {
         if (node == null || depth > 40) return null
+        if (!node.isVisibleToUser) return null
         val text = node.text?.toString()
         val description = node.contentDescription?.toString()
         if (text?.contains(needle, ignoreCase = true) == true ||
