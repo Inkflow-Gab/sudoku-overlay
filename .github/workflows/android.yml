@@ -31,7 +31,7 @@ jobs:
           code=$?
           if [ "$code" -ne 0 ]; then
             # Surface Kotlin/AAPT diagnostics as check-run annotations as well as the raw log.
-            { grep -E '^e: ' build-output.txt; grep -E '^error:|^FAILURE:|^\* What went wrong:' build-output.txt; } \
+            grep -E '^e: ' build-output.txt \
               | head -n 25 \
               | while IFS= read -r line; do
                   line="${line//'%'/'%25'}"

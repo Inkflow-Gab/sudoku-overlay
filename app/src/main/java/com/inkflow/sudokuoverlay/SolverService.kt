@@ -787,7 +787,7 @@ class SolverService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
-            minHeight = dp(42f)
+            minimumHeight = dp(42f)
             setOnClickListener {
                 if (!isEnabled) return@setOnClickListener
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
