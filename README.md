@@ -5,6 +5,7 @@ An Android floating scanner + offline Sudoku solver.
 - Minimal floating bubble lives on top of other apps.
 - Tap the bubble, tap **Scan**. The app snaps to the board's grid lines, reads the clues with ML Kit, solves them in milliseconds and paints green answers over the empty cells.
 - Optional **Fill answers** button (Accessibility service) taps each empty cell and its number button. It stops and taps Undo if the game's mistake counter goes up.
+- Turn off the game's **Pencil / Fast Pencil** mode before Fill; otherwise the digits are entered as notes.
 - The number pad is read from the game's accessibility tree when possible. Otherwise **Pad** lets you touch the game's 1–9 buttons once; calibrated buttons are remembered.
 - No network, no accounts, no ads. Everything is on-device.
 

@@ -169,6 +169,7 @@ class MainActivity : Activity() {
             "• The green answers are shown exactly over the cells they belong to.\n" +
             "• Fill answers taps each empty cell, then its number button — roughly 15–25 seconds for a full extreme board.\n" +
             "• If the mistake counter goes up, Fill stops and taps Undo.\n" +
+            "• Turn off Pencil / Fast Pencil in the game before Fill answers.\n" +
             "• The box snaps to the board's border, so you only need to place it roughly.\n" +
             "• Everything runs on-device. No network permission, no accounts, no ads.\n" +
             "• Keep the bubble off the board and number pad while scanning and filling."

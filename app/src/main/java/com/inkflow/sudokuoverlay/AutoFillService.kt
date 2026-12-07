@@ -41,6 +41,7 @@ class AutoFillService : AccessibilityService() {
         val digit: Int,
         val x: Float,
         val y: Float,
+        val width: Int,
         val height: Int
     )
 
@@ -129,7 +130,7 @@ class AutoFillService : AccessibilityService() {
             if (rect.left < -40 || rect.top < -40) continue
             if (rect.right > screenW + 40 || rect.bottom > screenH + 40) continue
             if (rect.width() < 4 || rect.height() < 10) continue
-            out.add(PadNode(digit, rect.exactCenterX(), rect.exactCenterY(), rect.height()))
+            out.add(PadNode(digit, rect.exactCenterX(), rect.exactCenterY(), rect.width(), rect.height()))
         }
 
         for (i in 0 until node.childCount) {
@@ -198,6 +199,8 @@ class AutoFillService : AccessibilityService() {
             val gaps = xs.zipWithNext { a, b -> b - a }
             val averageGap = gaps.average().toFloat()
             if (averageGap <= 4f) continue
+            // Reject a whole-pad container masquerading as one digit.
+            if (values.any { it.width > averageGap * 1.15f }) continue
             if (gaps.any { abs(it - averageGap) > averageGap * 0.18f }) continue
 
             val score = medianHeight -
