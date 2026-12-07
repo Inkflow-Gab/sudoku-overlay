@@ -4,27 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer ring -->
-    <group>
-        <path
-            android:fillColor="#00000000"
-            android:pathData="M54,54m-42,0a42,42 0,1 1,84 0a42,42 0,0 1,-84 0"
-            android:strokeColor="#00E676"
-            android:strokeWidth="3" />
-    </group>
-    <!-- 3x3 dot grid (Sudoku cells) -->
-    <group>
-        <path
-            android:fillColor="#34D399"
-            android:pathData="M44,44h10v10h-10z" />
-        <path
-            android:fillColor="#8034D399"
-            android:pathData="M30,30h8v8h-8zM70,30h8v8h-8zM30,70h8v8h-8zM70,70h8v8h-8z" />
-        <path
-            android:fillColor="#00E676"
-            android:pathData="M46,50h6v6h-6z" />
-        <path
-            android:fillColor="#8034D399"
-            android:pathData="M30,48h8v6h-8zM70,48h8v6h-8zM30,56h8v6h-8zM70,56h8v6h-8zM46,30h6v8h-6zM46,70h6v8h-6zM46,56h6v6h-6z" />
-    </group>
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,54m-34,0a34,34 0,1 1,68 0a34,34 0,1 1,-68 0"
+        android:strokeColor="#00E676"
+        android:strokeWidth="4" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M35,35h38v38H35z"
+        android:strokeColor="#34D399"
+        android:strokeWidth="3" />
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M47.7,35h2.6v38h-2.6zM60.7,35h2.6v38h-2.6zM35,47.7h38v2.6H35zM35,60.7h38v2.6H35z" />
+    <path
+        android:fillColor="#00E676"
+        android:pathData="M47,47h14v14H47z" />
 </vector>

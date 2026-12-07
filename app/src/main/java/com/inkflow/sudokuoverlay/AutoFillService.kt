@@ -39,6 +39,18 @@ class AutoFillService : AccessibilityService() {
         }
     }
 
+    private fun displayBounds(): Rect {
+        if (Build.VERSION.SDK_INT >= 30) {
+            getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds?.let {
+                return Rect(it)
+            }
+        }
+        val metrics = resources.displayMetrics
+        return Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+    }
+
+    private fun dp(value: Float): Float = value * resources.displayMetrics.density
+
     private data class PadNode(
         val digit: Int,
         val x: Float,
@@ -72,22 +84,14 @@ class AutoFillService : AccessibilityService() {
      */
     fun findNumberPad(gridBottom: Int): Map<Int, PointF>? {
         val root = rootInActiveWindow ?: return null
-        // Accessibility bounds and tap coordinates use the full display. Use
-        // maximumWindowMetrics so a navigation bar never hides the pad row.
-        val bounds = if (Build.VERSION.SDK_INT >= 30) {
-            getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
-        } else {
-            null
-        }
-        val screenW = bounds?.width() ?: resources.displayMetrics.widthPixels
-        val screenH = bounds?.height() ?: resources.displayMetrics.heightPixels
+        val bounds = displayBounds()
         val nodes = mutableListOf<PadNode>()
         collectPadNodes(
             root,
             0,
-            (gridBottom - 8).coerceAtLeast(0),
-            screenW,
-            screenH,
+            (gridBottom - dp(6f).toInt()).coerceAtLeast(0),
+            bounds.width(),
+            bounds.height(),
             nodes
         )
         if (nodes.size < 9) return null
@@ -229,7 +233,7 @@ class AutoFillService : AccessibilityService() {
             node.text?.toString(),
             node.contentDescription?.toString()
         )
-        val screenH = resources.displayMetrics.heightPixels
+        val screenH = displayBounds().height()
         for (raw in texts) {
             if (raw.contains("mistake", ignoreCase = true)) {
                 val combined = buildString {

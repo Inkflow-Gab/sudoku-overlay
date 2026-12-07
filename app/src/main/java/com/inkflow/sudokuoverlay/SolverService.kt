@@ -38,6 +38,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -72,14 +74,22 @@ class SolverService : Service() {
         private const val NOTIFICATION_ID = 41
         private const val PAD_PREFS = "sudoku_overlay_pad"
 
-        private val MINT = 0xFF34D399.toInt()
-        private val INK = 0xFF06281C.toInt()
+        // Material 3 expressive-style tonal palette (dark, high-contrast, playful).
+        private val PRIMARY = 0xFF34D399.toInt()
+        private val ON_PRIMARY = 0xFF06281C.toInt()
+        private val PRIMARY_CONTAINER = 0xFF123B2E.toInt()
+        private val ON_PRIMARY_CONTAINER = 0xFFB7F7D4.toInt()
+        private val SECONDARY_CONTAINER = 0xFF1B3044.toInt()
+        private val ON_SECONDARY_CONTAINER = 0xFFC2E7FF.toInt()
+        private val SURFACE = 0xFF101827.toInt()
+        private val SURFACE_BRIGHT = 0xFF1B263A.toInt()
+        private val OUTLINE = 0xFF3B4A63.toInt()
         private val GREEN_BRIGHT = 0xFF00E676.toInt()
-        private val CYAN = 0xFF00E5FF.toInt()
-        private val RED = 0xFFFF6B6B.toInt()
-        private val MUTED = 0xFF93A4BC.toInt()
+        private val CYAN = 0xFF5DDCFF.toInt()
+        private val RED = 0xFFFF8A8A.toInt()
+        private val MUTED = 0xFFA8B8CE.toInt()
         private const val TAG = "SudokuOverlay"
-        private const val PANEL_SPAN_DP = 192f
+        private const val PANEL_SPAN_DP = 190f
         private val BASE_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -319,70 +329,99 @@ class SolverService : Service() {
             gravity = Gravity.TOP
         }
 
-        // Compact floating panel: icon + label rows, rounded card, minimal footprint.
+        // Material 3 Expressive-inspired floating surface: soft tonal gradient,
+        // large corner radius, pill buttons and real vector icons.
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(SURFACE_BRIGHT, SURFACE)
+            ).apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(18f).toFloat()
-                setColor(0xEA0B1220.toInt())
-                setStroke(dp(1f), 0x2FFFFFFF)
+                cornerRadius = dp(28f).toFloat()
+                setStroke(dp(1f), OUTLINE)
             }
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
             visibility = View.GONE
             alpha = 0f
+            translationX = dp(10f).toFloat()
         }
         panelView = panel
 
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(View(this).apply {
+            background = rounded(PRIMARY, 4f)
+            layoutParams = LinearLayout.LayoutParams(dp(7f), dp(7f)).apply {
+                rightMargin = dp(7f)
+            }
+        })
+        header.addView(TextView(this).apply {
+            text = "SUDOKU HELPER"
+            textSize = 10.5f
+            setTextColor(PRIMARY)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            letterSpacing = 0.12f
+        })
+        panel.addView(header, mmpw())
+
         val status = TextView(this).apply {
             text = "Ready"
-            textSize = 11f
+            textSize = 11.5f
             setTextColor(MUTED)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            maxLines = 3
+            maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
-            setLineSpacing(dp(1.2f).toFloat(), 1f)
-            setPadding(0, 0, 0, dp(8f))
+            setLineSpacing(dp(1.5f).toFloat(), 1f)
+            setPadding(0, dp(5f), 0, 0)
         }
         statusLabel = status
         panel.addView(status, mmpw())
 
         panel.addView(
-            iconActionButton("Scan", "▶", MINT, INK) { scanBoard() },
-            mmpw(top = 6)
+            actionRow("Scan", R.drawable.ic_action_scan, PRIMARY, ON_PRIMARY) { scanBoard() },
+            mmpw(top = 10)
         )
         panel.addView(
-            iconActionButton("Fill answers", "✓", 0x14FFFFFF, 0xFFE6EDF7.toInt()) {
-                autoFill()
-            },
-            mmpw(top = 6)
+            actionRow(
+                "Fill answers",
+                R.drawable.ic_action_fill,
+                SECONDARY_CONTAINER,
+                ON_SECONDARY_CONTAINER
+            ) { autoFill() },
+            mmpw(top = 7)
         )
         panel.addView(
-            iconActionButton("Done · clear", "✕", 0x1434D399, MINT) {
-                done()
-            },
-            mmpw(top = 6)
+            actionRow(
+                "Done · clear",
+                R.drawable.ic_action_done,
+                PRIMARY_CONTAINER,
+                ON_PRIMARY_CONTAINER
+            ) { done() },
+            mmpw(top = 7)
         )
 
         val divider = View(this).apply {
-            setBackgroundColor(0x2FFFFFFF.toInt())
+            setBackgroundColor(OUTLINE)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(1f)
             )
         }
-        panel.addView(divider, mmpw(top = 8))
+        panel.addView(divider, mmpw(top = 10))
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        row.addView(iconGhostButton("Setup pad", "⚙") { startPadCalibration() })
-        row.addView(iconGhostButton("Exit", "⏻") { stopSelf() })
+        row.addView(ghostRow("Setup pad", R.drawable.ic_action_pad) { startPadCalibration() })
+        row.addView(ghostRow("Exit", R.drawable.ic_action_exit) { stopSelf() })
         panel.addView(row, mmpw(top = 8))
 
         root.addView(
             panel,
-            LinearLayout.LayoutParams(dp(170f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            LinearLayout.LayoutParams(dp(180f), LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { rightMargin = dp(10f) }
         )
 
@@ -407,14 +446,18 @@ class SolverService : Service() {
             setColor(color)
         }
 
-    private fun iconActionButton(
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        (color and 0x00FFFFFF) or (alpha shl 24)
+
+    /** Pill button with a tonal icon chip, Material 3 expressive style. */
+    private fun actionRow(
         label: String,
-        icon: String,
-        background: Int,
-        textColor: Int,
+        iconRes: Int,
+        container: Int,
+        content: Int,
         onTap: () -> Unit
     ): LinearLayout {
-        val bg = rounded(background, 12f)
+        val contentColor = ColorStateList.valueOf(content)
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -423,38 +466,35 @@ class SolverService : Service() {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onTap()
             }
-            this.background = RippleDrawable(
-                ColorStateList.valueOf(0x33FFFFFF),
-                bg,
+            background = RippleDrawable(
+                ColorStateList.valueOf(withAlpha(content, 0x30)),
+                rounded(container, 22f),
                 null
             )
-            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+            setPadding(dp(9f), dp(7f), dp(11f), dp(7f))
 
-            val iconTv = TextView(this@SolverService).apply {
-                text = icon
-                textSize = 16f
-                setTextColor(textColor)
-                typeface = Typeface.DEFAULT_BOLD
-                layoutParams = LinearLayout.LayoutParams(dp(24f), LinearLayout.LayoutParams.WRAP_CONTENT)
-                gravity = Gravity.CENTER
-            }
+            addView(ImageView(this@SolverService).apply {
+                setImageResource(iconRes)
+                imageTintList = contentColor
+                background = rounded(withAlpha(content, 0x1F), 12f)
+                setPadding(dp(7f), dp(7f), dp(7f), dp(7f))
+                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
+            })
 
-            val labelTv = TextView(this@SolverService).apply {
+            addView(TextView(this@SolverService).apply {
                 text = label
                 textSize = 12.5f
-                setTextColor(textColor)
+                setTextColor(content)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 layoutParams = LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-                )
-            }
-
-            addView(iconTv)
-            addView(labelTv)
+                ).apply { leftMargin = dp(10f) }
+            })
         }
     }
 
-    private fun iconGhostButton(label: String, icon: String, onTap: () -> Unit): LinearLayout {
+    /** Low-emphasis secondary action. */
+    private fun ghostRow(label: String, iconRes: Int, onTap: () -> Unit): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -465,37 +505,31 @@ class SolverService : Service() {
             }
             background = RippleDrawable(
                 ColorStateList.valueOf(0x22FFFFFF),
-                rounded(0x00000000, 10f),
+                rounded(withAlpha(MUTED, 0x12), 14f),
                 null
             )
-            setPadding(dp(6f), dp(8f), dp(6f), dp(8f))
+            setPadding(dp(5f), dp(7f), dp(5f), dp(7f))
             layoutParams = LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
             )
 
-            val iconTv = TextView(this@SolverService).apply {
-                text = icon
-                textSize = 12f
-                setTextColor(MUTED)
-                typeface = Typeface.DEFAULT_BOLD
-                layoutParams = LinearLayout.LayoutParams(dp(20f), LinearLayout.LayoutParams.WRAP_CONTENT)
-                gravity = Gravity.CENTER
-            }
-
-            val labelTv = TextView(this@SolverService).apply {
+            addView(ImageView(this@SolverService).apply {
+                setImageResource(iconRes)
+                imageTintList = ColorStateList.valueOf(MUTED)
+                layoutParams = LinearLayout.LayoutParams(dp(16f), dp(16f))
+            })
+            addView(TextView(this@SolverService).apply {
                 text = label
                 textSize = 10f
                 setTextColor(MUTED)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            }
-
-            addView(iconTv)
-            addView(labelTv)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = dp(4f) }
+            })
         }
     }
-
-    // Ghost row replaced by inline icon buttons in buildControlView.
-    private fun buildGhostRow(): View = View(this)
 
     private fun makeDragListener(root: View): View.OnTouchListener {
         return object : View.OnTouchListener {
@@ -534,7 +568,12 @@ class SolverService : Service() {
                     }
 
                     MotionEvent.ACTION_UP -> {
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                        v.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(220)
+                            .setInterpolator(OvershootInterpolator(1.4f))
+                            .start()
                         if (dragged) {
                             clampControl(params, root)
                             runCatching { windowManager.updateViewLayout(root, params) }
@@ -573,13 +612,24 @@ class SolverService : Service() {
         if (showing) {
             panel.visibility = View.VISIBLE
             panel.alpha = 0f
-            panel.translationX = dp(10f).toFloat()
-            panel.animate().alpha(1f).translationX(0f).setDuration(140).start()
+            panel.translationX = dp(12f).toFloat()
+            panel.scaleX = 0.94f
+            panel.scaleY = 0.94f
+            panel.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(240)
+                .setInterpolator(OvershootInterpolator(1.1f))
+                .start()
             // Keep the bubble still while the panel opens to its left.
             params.x -= dp(PANEL_SPAN_DP)
         } else {
             panel.visibility = View.GONE
             panel.alpha = 0f
+            panel.scaleX = 1f
+            panel.scaleY = 1f
             params.x += dp(PANEL_SPAN_DP)
         }
         root.post {
@@ -675,7 +725,7 @@ class SolverService : Service() {
         control?.visibility = View.INVISIBLE
 
         scope.launch {
-            delay(220)
+            delay(90)
             var bitmap: Bitmap? = null
             var result: GridReader.Result? = null
             var imageBox: Rect? = null
@@ -703,7 +753,7 @@ class SolverService : Service() {
                     // of an error message.
                     if (attempt < 2) {
                         setStatus("Reading again…", CYAN)
-                        delay(320)
+                        delay(220)
                     }
                 }
 
@@ -844,7 +894,7 @@ class SolverService : Service() {
         control?.visibility = View.INVISIBLE
         return try {
             // Give the compositor time to remove both overlay windows.
-            delay(180)
+            delay(100)
             captureBitmap(fresh = true)
         } finally {
             view?.visibility = View.VISIBLE
@@ -858,13 +908,13 @@ class SolverService : Service() {
             if (fresh) {
                 // Drop the frame that was already queued before the overlay hid.
                 reader.acquireLatestImage()?.close()
-                delay(45)
+                delay(25)
             }
             var image: Image? = null
             var attempts = 0
             while (image == null && attempts < 6) {
                 image = reader.acquireLatestImage()
-                if (image == null) delay(30)
+                if (image == null) delay(20)
                 attempts++
             }
             val captured = image ?: return@withLock null
@@ -1034,14 +1084,14 @@ class SolverService : Service() {
                         throw IllegalStateException("the system refused a tap")
                     }
                     // Let the game finish selecting the cell before the digit.
-                    delay(230)
+                    delay(180)
                     val padPoint = currentPad[value]
                         ?: throw IllegalStateException("no pad button for $value")
                     if (!tapWithRetry(accessibility, padPoint.x, padPoint.y)) {
                         throw IllegalStateException("the system refused a tap")
                     }
                     // Let the digit animation finish before the next cell tap.
-                    delay(160)
+                    delay(120)
                     done++
                     if (done % 3 == 0 || done == total) {
                         setStatus("Fill $done/$total", CYAN)
@@ -1078,7 +1128,7 @@ class SolverService : Service() {
                 var verified = false
                 var remaining: IntArray? = null
                 for (round in 0 until 2) {
-                    delay(if (round == 0) 320 else 380)
+                    delay(if (round == 0) 180 else 220)
                     val shot = captureClean() ?: break
                     val check = try {
                         withContext(Dispatchers.Default) {
@@ -1124,10 +1174,10 @@ class SolverService : Service() {
                         val cellX = box.left + (col + 0.5f) * cellW
                         val cellY = box.top + (row + 0.5f) * cellH
                         if (!tapWithRetry(accessibility, cellX, cellY)) break
-                        delay(230)
+                        delay(180)
                         val point = currentPad[solved[i]] ?: break
                         if (!tapWithRetry(accessibility, point.x, point.y)) break
-                        delay(160)
+                        delay(120)
                     }
                 }
                 when {
