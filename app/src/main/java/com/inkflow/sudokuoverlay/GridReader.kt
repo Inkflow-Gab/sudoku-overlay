@@ -17,14 +17,14 @@ import java.io.Closeable
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Reads a 9x9 Sudoku board from a full-screen capture.
  *
  * The overlay box is expected to be roughly around the board. The ten grid lines
- * are detected first, then the whole board is OCR'd in one pass. Any cell that
- * pass misses is retried on its own, which keeps a scan fast and still robust.
+ * are detected first, then each row is OCR'd as one strip. That is roughly nine
+ * recognitions instead of eighty-one, and any cell the strip misses is retried
+ * on its own.
  */
 class GridReader(context: Context) : Closeable {
 
@@ -52,8 +52,6 @@ class GridReader(context: Context) : Closeable {
         fun toRect(): Rect = Rect(left, top, right, bottom)
     }
 
-    private data class BoardImage(val bitmap: Bitmap, val scale: Float)
-
     private val recognizer: TextRecognizer =
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
@@ -64,7 +62,7 @@ class GridReader(context: Context) : Closeable {
         if (safe.right > full.width) safe.right = full.width
         if (safe.bottom > full.height) safe.bottom = full.height
         if (safe.width() < 60 || safe.height() < 60) {
-            return Result(null, 0, "The scan box is too small. Tap Adjust.")
+            return Result(null, 0, "The scan box is too small. Tap Align.")
         }
 
         val w = safe.width()
@@ -103,7 +101,7 @@ class GridReader(context: Context) : Closeable {
             return Result(
                 null,
                 0,
-                "Couldn't find the grid border. Adjust the box around the board and retry."
+                "Couldn't find the grid border. Align the box around the board and retry."
             )
         }
         val gridFull = Rect(
@@ -111,6 +109,10 @@ class GridReader(context: Context) : Closeable {
             grid.top + safe.top,
             grid.right + safe.left,
             grid.bottom + safe.top
+        )
+        Log.d(
+            TAG,
+            "grid=${gridFull.left},${gridFull.top},${gridFull.right},${gridFull.bottom} dark=$darkTheme"
         )
 
         val norm = IntArray(gray.size)
@@ -129,16 +131,7 @@ class GridReader(context: Context) : Closeable {
         val unknownCells = mutableListOf<String>()
 
         try {
-            // Fast path: one OCR pass over the whole grid with the lines erased.
-            val board = createBoardBitmap(normalized, detected)
-            val boardDigits = recognizeBoard(board, detected)
-            board.bitmap.recycle()
-            Log.d(
-                TAG,
-                "grid=${grid.left},${grid.top},${grid.right},${grid.bottom} " +
-                    "dark=$darkTheme boardDigits=${boardDigits.size}"
-            )
-
+            val rowDigits = recognizeRows(normalized, detected, cellW, cellH)
             for (row in 0 until 9) {
                 for (col in 0 until 9) {
                     val left = grid.left + col * cellW
@@ -153,7 +146,7 @@ class GridReader(context: Context) : Closeable {
                     }
 
                     val index = row * 9 + col
-                    var digit = boardDigits[index] ?: -1
+                    var digit = rowDigits[index]
                     if (digit !in 1..9) {
                         digit = recognizeCell(normalized, w, h, left, top, cellW, cellH)
                     }
@@ -180,7 +173,7 @@ class GridReader(context: Context) : Closeable {
                 return Result(
                     null,
                     givens,
-                    "Two cells were read as the same digit. Adjust the box and scan again.",
+                    "Two cells were read as the same digit. Align the box and scan again.",
                     true,
                     gridFull
                 )
@@ -194,7 +187,7 @@ class GridReader(context: Context) : Closeable {
             return Result(
                 null,
                 givens,
-                "Couldn't read $unknown filled cell(s) ($cells$suffix). Adjust the box and scan again.",
+                "Couldn't read $unknown filled cell(s) ($cells$suffix). Align the box and scan again.",
                 true,
                 gridFull
             )
@@ -203,7 +196,7 @@ class GridReader(context: Context) : Closeable {
             return Result(
                 null,
                 givens,
-                "Only $givens clues were found, which is too few. Adjust the box and scan again.",
+                "Only $givens clues were found, which is too few. Align the box and scan again.",
                 true,
                 gridFull
             )
@@ -212,8 +205,95 @@ class GridReader(context: Context) : Closeable {
     }
 
     /**
+     * One OCR pass per board row. The row is cropped inside the grid lines so the
+     * recognizer only sees digits. Elements are assigned to a cell by their center.
+     */
+    private fun recognizeRows(
+        normalized: Bitmap,
+        grid: DetectedGrid,
+        cellW: Float,
+        cellH: Float
+    ): IntArray {
+        val result = IntArray(81)
+        val boardW = normalized.width
+        val boardH = normalized.height
+        for (row in 0 until 9) {
+            val left = (grid.left + cellW * 0.04f).toInt().coerceIn(0, boardW - 2)
+            val right = (grid.right - cellW * 0.04f).toInt().coerceIn(left + 2, boardW)
+            val top = (grid.top + row * cellH + cellH * 0.08f).toInt().coerceIn(0, boardH - 2)
+            val bottom = (grid.top + (row + 1) * cellH - cellH * 0.08f)
+                .toInt()
+                .coerceIn(top + 2, boardH)
+            val cropW = right - left
+            val cropH = bottom - top
+            val crop = Bitmap.createBitmap(normalized, left, top, cropW, cropH)
+            val scale = 2f
+            val scaled = Bitmap.createBitmap(
+                (cropW * scale).toInt(),
+                (cropH * scale).toInt(),
+                Bitmap.Config.ARGB_8888
+            )
+            val canvas = Canvas(scaled)
+            canvas.drawBitmap(
+                crop,
+                null,
+                Rect(0, 0, scaled.width, scaled.height),
+                Paint(Paint.FILTER_BITMAP_FLAG)
+            )
+            crop.recycle()
+            // Erase the internal vertical grid lines so the recognizer sees only digits.
+            val linePaint = Paint().apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            for (i in 1..8) {
+                val sx = (grid.cols[i] - left) * scale
+                canvas.drawRect(sx - 3.5f, 0f, sx + 3.5f, scaled.height.toFloat(), linePaint)
+            }
+
+            try {
+                val text = Tasks.await(
+                    recognizer.process(InputImage.fromBitmap(scaled, 0)),
+                    6,
+                    TimeUnit.SECONDS
+                )
+                val candidates = mutableMapOf<Int, MutableList<Pair<Int, Float>>>()
+                for (block in text.textBlocks) {
+                    for (line in block.lines) {
+                        for (element in line.elements) {
+                            val digit = parseSingleDigit(element.text) ?: continue
+                            val b = element.boundingBox ?: continue
+                            if (b.width() > cellW * 0.85f * scale) continue
+                            if (b.height() > cellH * 0.85f * scale) continue
+                            val cx = left + b.exactCenterX() / scale
+                            val cy = top + b.exactCenterY() / scale
+                            val col = ((cx - grid.left) / cellW).toInt()
+                            if (col !in 0..8) continue
+                            val cellCenterX = grid.left + (col + 0.5f) * cellW
+                            val cellCenterY = grid.top + (row + 0.5f) * cellH
+                            val dx = abs(cx - cellCenterX)
+                            if (dx > cellW * 0.32f) continue
+                            if (abs(cy - cellCenterY) > cellH * 0.30f) continue
+                            candidates.getOrPut(row * 9 + col) { mutableListOf() }
+                                .add(digit to dx)
+                        }
+                    }
+                }
+                for ((index, list) in candidates) {
+                    result[index] = list.minByOrNull { it.second }?.first ?: 0
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "row $row OCR failed", t)
+            } finally {
+                scaled.recycle()
+            }
+        }
+        return result
+    }
+
+    /**
      * Rebuilds a small normalized crop just for the conflicting cells. This is
-     * only used when the whole-board pass produced a duplicate digit.
+     * only used when the row pass produced a duplicate digit.
      */
     private fun normalizedForRetry(
         gray: IntArray,
@@ -254,7 +334,7 @@ class GridReader(context: Context) : Closeable {
 
     /**
      * Finds 1..9 number-pad buttons below the board using OCR on the lower part of
-     * the screenshot. Returns null if they cannot be identified automatically.
+     * the screenshot. Returns null if the row cannot be identified confidently.
      * Coordinates are in screenshot pixels.
      */
     fun detectNumberPad(full: Bitmap, grid: Rect): Map<Int, PointF>? {
@@ -276,7 +356,6 @@ class GridReader(context: Context) : Closeable {
             }
 
             val candidates = mutableListOf<PadCandidate>()
-
             for (block in text.textBlocks) {
                 for (line in block.lines) {
                     for (element in line.elements) {
@@ -294,42 +373,132 @@ class GridReader(context: Context) : Closeable {
                     }
                 }
             }
-            if (candidates.size < 9) return null
-
-            val sorted = candidates.sortedBy { it.y }
-            val clusters = mutableListOf<MutableList<PadCandidate>>()
-            var current = mutableListOf(sorted.first())
-            clusters.add(current)
-            for (i in 1 until sorted.size) {
-                val c = sorted[i]
-                val avgY = current.map { it.y }.average().toFloat()
-                val avgH = current.map { it.height }.average().toFloat()
-                val tolerance = (avgH * 0.9f).coerceAtLeast(24f)
-                if (abs(c.y - avgY) <= tolerance) {
-                    current.add(c)
-                } else {
-                    current = mutableListOf(c)
-                    clusters.add(current)
-                }
-            }
-
-            for (cluster in clusters) {
-                val byDigit = cluster.groupBy { it.digit }
-                if (byDigit.size < 9) continue
-                val medianY = cluster.map { it.y }.sorted()[cluster.size / 2]
-                val medianH = cluster.map { it.height }.sorted()[cluster.size / 2]
-                val points = mutableMapOf<Int, PointF>()
-                for (d in 1..9) {
-                    val options = byDigit[d] ?: break
-                    val best = options.minByOrNull {
-                        abs(it.y - medianY) + abs(it.height - medianH) * 2f
-                    } ?: continue
-                    points[d] = PointF(best.x, best.y)
-                }
-                if (points.size == 9) return points
-            }
+            return selectPadRow(candidates)
         } catch (t: Throwable) {
             Log.w(TAG, "number pad OCR failed", t)
+        }
+        return null
+    }
+
+    /**
+     * Picks the row of large pad digits. The game also prints a small "remaining"
+     * count under each button, so a row is accepted only when all nine digits sit
+     * on one line, have the same size, and are evenly spaced in 1..9 order.
+     */
+    private fun selectPadRow(candidates: List<PadCandidate>): Map<Int, PointF>? {
+        if (candidates.size < 9) return null
+        val allHeights = candidates.map { it.height }.sorted()
+        val medianAll = allHeights[allHeights.size / 2].toFloat()
+        val tolerance = (medianAll * 0.35f).coerceIn(10f, 42f)
+
+        val sorted = candidates.sortedBy { it.y }
+        val clusters = mutableListOf<MutableList<PadCandidate>>()
+        var current = mutableListOf(sorted.first())
+        clusters.add(current)
+        for (i in 1 until sorted.size) {
+            val candidate = sorted[i]
+            val avgY = current.map { it.y }.average().toFloat()
+            if (abs(candidate.y - avgY) <= tolerance) {
+                current.add(candidate)
+            } else {
+                current = mutableListOf(candidate)
+                clusters.add(current)
+            }
+        }
+
+        var best: Map<Int, PointF>? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (cluster in clusters) {
+            val byDigit = cluster.groupBy { it.digit }
+            if (byDigit.size < 9) continue
+            val clusterAvgY = cluster.map { it.y }.average().toFloat()
+            val chosen = mutableMapOf<Int, PadCandidate>()
+            for (digit in 1..9) {
+                val options = byDigit[digit] ?: break
+                val tallest = options.maxOf { it.height }
+                val bestOption = options
+                    .filter { it.height >= tallest * 0.85f }
+                    .minByOrNull { abs(it.y - clusterAvgY) }
+                    ?: continue
+                chosen[digit] = bestOption
+            }
+            if (chosen.size != 9) continue
+
+            val values = (1..9).map { chosen[it]!! }
+            val heights = values.map { it.height }.sorted()
+            val medianHeight = heights[heights.size / 2].toFloat()
+            if (values.any { it.height < medianHeight * 0.72f || it.height > medianHeight * 1.28f }) {
+                continue
+            }
+            val ys = values.map { it.y }
+            val medianY = ys.sorted()[4]
+            if (ys.any { abs(it - medianY) > medianHeight * 0.35f }) continue
+            val xs = values.map { it.x }
+            if (xs.zipWithNext().any { (a, b) -> b <= a + 2f }) continue
+            val gaps = xs.zipWithNext { a, b -> b - a }
+            val averageGap = gaps.average().toFloat()
+            if (averageGap <= 4f) continue
+            if (gaps.any { abs(it - averageGap) > averageGap * 0.18f }) continue
+
+            val score = medianHeight -
+                (ys.max() - ys.min()) * 0.5 -
+                (heights.last() - heights.first()) * 0.2
+            if (score > bestScore) {
+                bestScore = score
+                best = (1..9).associateWith { PointF(chosen[it]!!.x, chosen[it]!!.y) }
+            }
+        }
+        return best
+    }
+
+    /**
+     * Reads the game's "Mistakes: 0/3" counter from the strip above the board.
+     * Returns null when the text is not visible or not recognised.
+     */
+    fun readMistakes(full: Bitmap, gridTop: Int): Int? {
+        try {
+            val bottom = gridTop.coerceIn(full.height / 8, full.height)
+            if (bottom < 40) return null
+            val width = (full.width * 0.62f).toInt().coerceAtLeast(80)
+            val crop = Bitmap.createBitmap(full, 0, 0, width, bottom)
+            val prepared = prepareStripForOcr(crop)
+            crop.recycle()
+            val text = try {
+                Tasks.await(
+                    recognizer.process(InputImage.fromBitmap(prepared, 0)),
+                    6,
+                    TimeUnit.SECONDS
+                )
+            } finally {
+                prepared.recycle()
+            }
+            val joined = StringBuilder()
+            for (block in text.textBlocks) {
+                for (line in block.lines) {
+                    for (element in line.elements) {
+                        element.text?.let { joined.append(it).append(' ') }
+                    }
+                }
+            }
+            val raw = joined.toString()
+            val lower = raw.lowercase()
+            val mistakeIndex = lower.indexOf("mistake")
+            if (mistakeIndex >= 0) {
+                val after = raw.substring(mistakeIndex)
+                val slash = Regex("(\\d+)\\s*/\\s*(\\d+)").find(after)
+                if (slash != null) {
+                    return slash.groupValues[1].toIntOrNull()?.takeIf { it in 0..3 }
+                }
+                val number = Regex("(\\d+)")
+                    .find(after.substringAfter("mistake", "", ignoreCase = true))
+                    ?.value
+                    ?.toIntOrNull()
+                if (number != null) return number.takeIf { it in 0..3 }
+            }
+            val slash = Regex("(\\d+)\\s*/\\s*3").find(raw)
+            return slash?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..3 }
+        } catch (t: Throwable) {
+            Log.w(TAG, "mistake counter OCR failed", t)
         }
         return null
     }
@@ -484,104 +653,6 @@ class GridReader(context: Context) : Closeable {
         } catch (_: Throwable) {
             -1
         }
-    }
-
-    /**
-     * Runs one OCR pass over the whole board. Text elements are mapped to cells by
-     * their center, which is far faster than 81 separate recognitions.
-     */
-    private fun recognizeBoard(board: BoardImage, grid: DetectedGrid): Map<Int, Int> {
-        val result = mutableMapOf<Int, Int>()
-        val bitmap = board.bitmap
-        val scale = board.scale
-        val rect = grid.toRect()
-        val colLines = FloatArray(10) { (grid.cols[it] - rect.left) * scale }
-        val rowLines = FloatArray(10) { (grid.rows[it] - rect.top) * scale }
-        val avgCellW = (colLines[9] - colLines[0]) / 9f
-        val avgCellH = (rowLines[9] - rowLines[0]) / 9f
-
-        try {
-            val text = Tasks.await(
-                recognizer.process(InputImage.fromBitmap(bitmap, 0)),
-                15,
-                TimeUnit.SECONDS
-            )
-            val candidates = mutableMapOf<Int, MutableList<Pair<Int, Float>>>()
-            for (block in text.textBlocks) {
-                for (line in block.lines) {
-                    for (element in line.elements) {
-                        val digit = parseSingleDigit(element.text) ?: continue
-                        val b = element.boundingBox ?: continue
-                        if (b.width() > avgCellW * 0.92f || b.height() > avgCellH * 0.92f) continue
-                        val col = cellIndex(b.exactCenterX(), colLines) ?: continue
-                        val row = cellIndex(b.exactCenterY(), rowLines) ?: continue
-                        val index = row * 9 + col
-                        val cx = (colLines[col] + colLines[col + 1]) / 2f
-                        val cy = (rowLines[row] + rowLines[row + 1]) / 2f
-                        val distance = abs(b.exactCenterX() - cx) + abs(b.exactCenterY() - cy)
-                        candidates.getOrPut(index) { mutableListOf() }
-                            .add(digit to distance)
-                    }
-                }
-            }
-            for ((index, list) in candidates) {
-                val best = list.minByOrNull { it.second } ?: continue
-                result[index] = best.first
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "whole-board OCR failed", t)
-        }
-        return result
-    }
-
-    private fun cellIndex(value: Float, lines: FloatArray): Int? {
-        for (i in 0 until 9) {
-            if (value >= lines[i] && value < lines[i + 1]) return i
-        }
-        return null
-    }
-
-    /**
-     * Crops the detected grid, scales it up and paints the grid lines white so
-     * ML Kit sees clean, separated digits on a light background.
-     */
-    private fun createBoardBitmap(normalized: Bitmap, grid: DetectedGrid): BoardImage {
-        val rect = grid.toRect()
-        val source = Bitmap.createBitmap(
-            normalized,
-            rect.left,
-            rect.top,
-            rect.width(),
-            rect.height()
-        )
-        val scale = 2f
-        val scaled = Bitmap.createBitmap(
-            (rect.width() * scale).toInt(),
-            (rect.height() * scale).toInt(),
-            Bitmap.Config.ARGB_8888
-        )
-        Canvas(scaled).drawBitmap(
-            source,
-            null,
-            Rect(0, 0, scaled.width, scaled.height),
-            Paint(Paint.FILTER_BITMAP_FLAG)
-        )
-        source.recycle()
-        val canvas = Canvas(scaled)
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        }
-        val half = 4f
-        for (x in grid.cols) {
-            val sx = (x - rect.left) * scale
-            canvas.drawRect(sx - half, 0f, sx + half, scaled.height.toFloat(), linePaint)
-        }
-        for (y in grid.rows) {
-            val sy = (y - rect.top) * scale
-            canvas.drawRect(0f, sy - half, scaled.width.toFloat(), sy + half, linePaint)
-        }
-        return BoardImage(scaled, scale)
     }
 
     /**

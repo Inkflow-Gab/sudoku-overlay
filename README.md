@@ -2,18 +2,17 @@
 
 An Android floating scanner + offline Sudoku solver.
 
-- Floating bubble lives on top of other apps.
-- Position a resizable cyan box over the 9×9 board, tap **Scan**.
-- The app snaps to the grid lines, reads the clues with ML Kit, solves them in milliseconds and paints the answer digits over the empty cells.
-- Optional **Fill** button (Accessibility service) taps each empty cell and its number button.
-- If the app cannot find the number pad automatically, tap **Pad** and touch the 1–9 buttons once to calibrate it.
+- Minimal floating bubble lives on top of other apps.
+- Tap the bubble, tap **Scan**. The app snaps to the board's grid lines, reads the clues with ML Kit, solves them in milliseconds and paints green answers over the empty cells.
+- Optional **Fill answers** button (Accessibility service) taps each empty cell and its number button. It stops and taps Undo if the game's mistake counter goes up.
+- The number pad is read from the game's accessibility tree when possible. Otherwise **Pad** lets you touch the game's 1–9 buttons once; calibrated buttons are remembered.
 - No network, no accounts, no ads. Everything is on-device.
 
 ## Permissions
 
 - **Display over other apps** – for the floating overlay.
-- **Screen capture (MediaProjection)** – one-time consent per session; used only when you tap Scan.
-- **Accessibility (optional)** – only for auto-fill taps. No screen content is read or sent by this service.
+- **Screen capture (MediaProjection)** – one-time consent per session; used only when you tap Scan or when Fill checks the mistake counter.
+- **Accessibility (optional)** – only for auto-fill taps and reading the game's number-pad buttons. No screen content is sent anywhere.
 
 ## Build
 
@@ -34,10 +33,10 @@ To build locally:
 2. Open **Sudoku Overlay** → grant overlay permission.
 3. Tap **Start overlay** → allow screen capture → choose **Entire screen**.
 4. Open your Sudoku game.
-5. Tap the bubble → **Adjust** → drag the box around the 9×9 grid → tap **Adjust** again.
+5. Tap the bubble → **Align** → drag the box around the 9×9 grid → tap **Align** again.
 6. **Scan** → green answers appear.
-7. Optional: enable the overlay in Accessibility, then **Fill**. If needed, **Pad** and tap the game's 1–9 buttons once.
+7. Optional: enable the overlay in Accessibility, then **Fill answers**. If needed, **Pad** and tap the game's 1–9 buttons once.
 
 ## Layout caveat
 
-The scanner works best with a clean board of printed clues on a light background. Pencil notes inside cells can confuse digit recognition; clear them before scanning if reading fails.
+The scanner works best with a clean board of printed clues on a dark or light background. Pencil notes inside cells can confuse digit recognition; clear them before scanning if reading fails.

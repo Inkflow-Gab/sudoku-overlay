@@ -15,7 +15,7 @@ import kotlin.math.min
 
 /**
  * Full-screen transparent overlay that:
- *  - shows a cyan grid box the user can drag/resize,
+ *  - shows a mint grid box the user can drag/resize,
  *  - paints solved digits over empty cells,
  *  - captures 1..9 number-pad calibration taps.
  */
@@ -78,21 +78,21 @@ class GridOverlayView(context: Context) : View(context) {
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(2.4f)
-        color = 0xFF00E5FF.toInt()
+        strokeWidth = dp(1.8f)
+        color = 0xFF34D399.toInt()
     }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(0.8f)
-        color = 0x6600E5FF
+        strokeWidth = dp(0.6f)
+        color = 0x5534D399
     }
     private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0xFF00E5FF.toInt()
+        color = 0xFF34D399.toInt()
     }
     private val handleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.6f)
+        strokeWidth = dp(1.2f)
         color = Color.WHITE
     }
     private val digitFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -110,8 +110,8 @@ class GridOverlayView(context: Context) : View(context) {
         color = 0xE60B1220.toInt()
     }
     private val bannerText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF00E5FF.toInt()
-        textSize = dp(12f)
+        color = 0xFF34D399.toInt()
+        textSize = dp(11.5f)
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
@@ -150,10 +150,10 @@ class GridOverlayView(context: Context) : View(context) {
                 canvas.drawLine(rect.left, y, rect.right, y, gridPaint)
             }
             for ((x, y) in corners(rect)) {
-                canvas.drawCircle(x, y, dp(10f), handleFill)
-                canvas.drawCircle(x, y, dp(10f), handleStroke)
+                canvas.drawCircle(x, y, dp(8f), handleFill)
+                canvas.drawCircle(x, y, dp(8f), handleStroke)
             }
-            drawBanner(canvas, "Adjust grid: drag box · corner dots resize")
+            drawBanner(canvas, "Drag the box · tap Align")
         }
 
         val given = puzzle
@@ -189,7 +189,7 @@ class GridOverlayView(context: Context) : View(context) {
             }
             val done = calibrationPoints.size
             val instruction = if (calibrationDigit in 1..9) {
-                "Tap the '$calibrationDigit' button in the game ($done of 9 saved)"
+                "Tap the game's $calibrationDigit button · $done/9"
             } else {
                 "Number pad saved"
             }
@@ -198,12 +198,12 @@ class GridOverlayView(context: Context) : View(context) {
     }
 
     private fun drawBanner(canvas: Canvas, text: String) {
-        val width = bannerText.measureText(text) + dp(28f)
-        val height = dp(34f)
+        val width = bannerText.measureText(text) + dp(24f)
+        val height = dp(30f)
         val left = (this.width - width) / 2f
-        val top = dp(64f)
+        val top = dp(56f)
         val rect = RectF(left, top, left + width, top + height)
-        canvas.drawRoundRect(rect, dp(17f), dp(17f), bannerBg)
+        canvas.drawRoundRect(rect, dp(15f), dp(15f), bannerBg)
         val metrics = bannerText.fontMetrics
         val baseline = top + (height - (metrics.ascent + metrics.descent)) / 2f
         canvas.drawText(text, this.width / 2f, baseline, bannerText)

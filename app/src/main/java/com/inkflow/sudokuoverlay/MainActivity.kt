@@ -160,21 +160,22 @@ class MainActivity : Activity() {
 
         root.addView(sectionTitle("How to use"))
         root.addView(stepCard("1", "Start the overlay", "Allow screen capture and choose Entire screen. The bubble floats above your Sudoku game."))
-        root.addView(stepCard("2", "Position the box", "Tap the bubble → Adjust. Drag the cyan box around the outside of the 9×9 grid; blue dots resize it. Tap Adjust again to lock it."))
+        root.addView(stepCard("2", "Position the box", "Tap the bubble → Align. Drag the mint box around the outside of the 9×9 grid; the corner dots resize it. Tap Align again to lock it."))
         root.addView(stepCard("3", "Scan", "Tap Scan. The app snaps to the grid lines, reads the clues and paints green answers over the empty cells."))
-        root.addView(stepCard("4", "Auto-fill (optional)", "Open Accessibility and enable Sudoku Overlay. Then tap Fill. If the app doesn't recognise the number pad, tap Pad and touch the 1–9 buttons once to teach it."))
+        root.addView(stepCard("4", "Fill answers (optional)", "Enable Sudoku Overlay in Accessibility, then tap Fill answers. If the app doesn't recognise the number pad, tap Pad and touch the game's 1–9 buttons once. Calibrated buttons are remembered."))
 
         root.addView(sectionTitle("Good to know"))
         root.addView(note(
             "• The green answers are shown exactly over the cells they belong to.\n" +
-            "• Fill taps each empty cell, then its number button — roughly 10–20 seconds for a full extreme board.\n" +
+            "• Fill answers taps each empty cell, then its number button — roughly 15–25 seconds for a full extreme board.\n" +
+            "• If the mistake counter goes up, Fill stops and taps Undo.\n" +
             "• The box snaps to the board's border, so you only need to place it roughly.\n" +
             "• Everything runs on-device. No network permission, no accounts, no ads.\n" +
             "• Keep the bubble off the board and number pad while scanning and filling."
         ))
 
         root.addView(TextView(this).apply {
-            text = "Sudoku Overlay v1.1 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
+            text = "Sudoku Overlay v1.2 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
             textSize = 12f
             setTextColor(0xFF64748B.toInt())
             setPadding(0, dp(20f), 0, 0)
