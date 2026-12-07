@@ -414,7 +414,8 @@ class SolverService : Service() {
         textColor: Int,
         onTap: () -> Unit
     ): LinearLayout {
-        val row = LinearLayout(this).apply {
+        val bg = rounded(background, 12f)
+        return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
@@ -422,36 +423,35 @@ class SolverService : Service() {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onTap()
             }
-            background = RippleDrawable(
+            this.background = RippleDrawable(
                 ColorStateList.valueOf(0x33FFFFFF),
-                rounded(background, 12f),
+                bg,
                 null
             )
             setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
-        }
 
-        val iconTv = TextView(this).apply {
-            text = icon
-            textSize = 16f
-            setTextColor(textColor)
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(dp(24f), LinearLayout.LayoutParams.WRAP_CONTENT)
-            gravity = Gravity.CENTER
-        }
+            val iconTv = TextView(this@SolverService).apply {
+                text = icon
+                textSize = 16f
+                setTextColor(textColor)
+                typeface = Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(dp(24f), LinearLayout.LayoutParams.WRAP_CONTENT)
+                gravity = Gravity.CENTER
+            }
 
-        val labelTv = TextView(this).apply {
-            text = label
-            textSize = 12.5f
-            setTextColor(textColor)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            layoutParams = LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-            )
-        }
+            val labelTv = TextView(this@SolverService).apply {
+                text = label
+                textSize = 12.5f
+                setTextColor(textColor)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
 
-        row.addView(iconTv)
-        row.addView(labelTv)
-        return row
+            addView(iconTv)
+            addView(labelTv)
+        }
     }
 
     private fun iconGhostButton(label: String, icon: String, onTap: () -> Unit): LinearLayout {
