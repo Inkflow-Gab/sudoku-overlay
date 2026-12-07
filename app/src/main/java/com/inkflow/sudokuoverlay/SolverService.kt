@@ -925,12 +925,11 @@ class SolverService : Service() {
         // The game's own button bounds are exact, so they win. A manual
         // calibration is only used when accessibility cannot expose the pad.
         val usingLivePad = livePad != null && livePad.size == 9
-        val pad = when {
+        val pad: Map<Int, PointF> = when {
             usingLivePad -> livePad
             padPoints.size == 9 -> padPoints.toMap()
             else -> null
-        }
-        if (pad == null) {
+        } ?: run {
             setStatus("Number pad not found · tap Setup pad", CYAN)
             startPadCalibration()
             return
