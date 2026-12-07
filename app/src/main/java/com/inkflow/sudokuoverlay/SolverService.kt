@@ -120,6 +120,7 @@ class SolverService : Service() {
     private var padManual = false
     private val pendingPad = mutableMapOf<Int, PointF>()
     private var fillJob: Job? = null
+    private var pendingFill = false
 
     override fun onCreate() {
         super.onCreate()
@@ -374,6 +375,12 @@ class SolverService : Service() {
             },
             mmpw(top = 6)
         )
+        panel.addView(
+            actionButton("Done · clear answers", 0x1434D399, MINT, 11.5f, dp(8f)) {
+                done()
+            },
+            mmpw(top = 6)
+        )
         panel.addView(buildGhostRow(), mmpw(top = 4))
 
         root.addView(
@@ -419,7 +426,10 @@ class SolverService : Service() {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             letterSpacing = 0.01f
             isClickable = true
-            setOnClickListener { onTap() }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                onTap()
+            }
             this.background = RippleDrawable(
                 ColorStateList.valueOf(0x33FFFFFF),
                 rounded(background, 12f),
@@ -448,7 +458,10 @@ class SolverService : Service() {
             gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             isClickable = true
-            setOnClickListener { onTap() }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                onTap()
+            }
             setPadding(dp(4f), dp(9f), dp(4f), dp(9f))
             background = RippleDrawable(
                 ColorStateList.valueOf(0x22FFFFFF),
@@ -559,6 +572,47 @@ class SolverService : Service() {
         statusLabel?.setTextColor(color)
     }
 
+    private fun openPanel() {
+        val panel = panelView ?: return
+        if (panel.visibility != View.VISIBLE) togglePanel()
+    }
+
+    /** Removes the green answers without touching the game or the saved pad. */
+    private fun clearAnswers() {
+        puzzle = null
+        solution = null
+        solutionRect = null
+        gridView?.puzzle = null
+        gridView?.solution = null
+        gridView?.solutionRect = null
+    }
+
+    /** Done: stop any setup, clear the old answers and get the board out of the way. */
+    private fun done() {
+        if (scanning || autoFilling) {
+            setStatus("Wait for the current action", CYAN)
+            return
+        }
+        if (calibrating) {
+            calibrating = false
+            calibrationDigit = 0
+            gridView?.calibrationMode = false
+            gridView?.calibrationDigit = 0
+            gridView?.calibrationPoints = emptyMap()
+            pendingPad.clear()
+        }
+        if (adjustMode) {
+            adjustMode = false
+            gridView?.adjustMode = false
+        }
+        updateGridTouchability()
+        pendingFill = false
+        clearAnswers()
+        setStatus("Done · ready for the next board", MUTED)
+        if (panelView?.visibility == View.VISIBLE) togglePanel()
+        toast("Overlay cleared")
+    }
+
     private fun updateGridTouchability() {
         val view = gridView ?: return
         val params = gridParams ?: return
@@ -590,7 +644,7 @@ class SolverService : Service() {
         }
     }
 
-    private fun scanBoard() {
+    private fun scanBoard(thenFill: Boolean = false) {
         if (scanning) {
             setStatus("Already scanning…", CYAN)
             return
@@ -613,6 +667,9 @@ class SolverService : Service() {
             return
         }
         val box = RectF(boxRect)
+        pendingFill = thenFill
+        // Never let last game's answers linger over a new board.
+        clearAnswers()
         // Get the menu out of the way so the solved digits are visible.
         if (panelView?.visibility == View.VISIBLE) togglePanel()
         scanning = true
@@ -625,33 +682,58 @@ class SolverService : Service() {
 
         scope.launch {
             delay(220)
-            val bitmap = try {
-                captureBitmap()
-            } catch (_: Throwable) {
-                null
-            }
-            view.visibility = View.VISIBLE
-            control?.visibility = View.VISIBLE
-
-            if (bitmap == null) {
-                scanning = false
-                setStatus("Capture failed. Try again.", RED)
-                return@launch
-            }
-
+            var bitmap: Bitmap? = null
+            var result: GridReader.Result? = null
+            var imageBox: Rect? = null
+            var success = false
             try {
-                val imageBox = scaleBoxToImage(box, bitmap.width, bitmap.height)
                 val reader = gridReader ?: GridReader(this@SolverService).also { gridReader = it }
-                val result = withContext(Dispatchers.Default) { reader.read(bitmap, imageBox) }
-                if (result.error != null) {
-                    setStatus(result.error, RED)
+                var attempt = 0
+                while (attempt < 2) {
+                    bitmap?.recycle()
+                    bitmap = try {
+                        captureBitmap()
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    val shot = bitmap
+                    if (shot != null) {
+                        val boxInImage = scaleBoxToImage(box, shot.width, shot.height)
+                        imageBox = boxInImage
+                        result = withContext(Dispatchers.Default) { reader.read(shot, boxInImage) }
+                        if (result?.error == null && result?.puzzle != null) break
+                    }
+                    attempt++
+                    // A new game can still be animating its clues in. One extra
+                    // capture a moment later turns that into a success instead
+                    // of an error message.
+                    if (attempt < 2) {
+                        setStatus("Reading again…", CYAN)
+                        delay(320)
+                    }
+                }
+
+                val shot = bitmap
+                val read = result
+                val boxInImage = imageBox
+                if (shot == null) {
+                    setStatus("Capture failed. Try again.", RED)
                     return@launch
                 }
-                val readPuzzle = result.puzzle
+                if (read == null || boxInImage == null) {
+                    setStatus("Could not read the board", RED)
+                    return@launch
+                }
+                if (read.error != null) {
+                    setStatus(read.error, RED)
+                    return@launch
+                }
+                val readPuzzle = read.puzzle
                 if (readPuzzle == null) {
                     setStatus("Could not read the board", RED)
                     return@launch
                 }
+
                 val analysis = withContext(Dispatchers.Default) { SudokuSolver.analyze(readPuzzle) }
                 if (analysis.solutions == 0) {
                     setStatus("No solution — a digit was misread. Align and rescan.", RED)
@@ -671,9 +753,9 @@ class SolverService : Service() {
                 solution = solved
                 view.puzzle = readPuzzle
                 view.solution = solved
-                val renderRect = result.gridRect?.let { rect ->
-                    val sx = screenW.toFloat() / bitmap.width.coerceAtLeast(1)
-                    val sy = screenH.toFloat() / bitmap.height.coerceAtLeast(1)
+                val renderRect = read.gridRect?.let { rect ->
+                    val sx = screenW.toFloat() / shot.width.coerceAtLeast(1)
+                    val sy = screenH.toFloat() / shot.height.coerceAtLeast(1)
                     RectF(rect.left * sx, rect.top * sy, rect.right * sx, rect.bottom * sy)
                 } ?: box
                 solutionRect = renderRect
@@ -683,8 +765,8 @@ class SolverService : Service() {
                 // The game's accessibility tree is free and exact. Only fall back
                 // to OCR when it does not expose the pad.
                 val gridBottomScreen = (
-                    (result.gridRect?.bottom ?: imageBox.bottom).toFloat() *
-                        screenH / bitmap.height.coerceAtLeast(1)
+                    (read.gridRect?.bottom ?: boxInImage.bottom).toFloat() *
+                        screenH / shot.height.coerceAtLeast(1)
                 ).toInt()
                 val livePad = if (keepManual) {
                     null
@@ -696,7 +778,7 @@ class SolverService : Service() {
                     null
                 } else {
                     withContext(Dispatchers.Default) {
-                        reader.detectNumberPad(bitmap, result.gridRect ?: imageBox)
+                        reader.detectNumberPad(shot, read.gridRect ?: boxInImage)
                     }
                 }
                 if (livePad != null) {
@@ -736,11 +818,21 @@ class SolverService : Service() {
                         setStatus("Solved in ${elapsed(startedAt)} · tap Pad once", GREEN_BRIGHT)
                     }
                 }
+                success = true
             } catch (t: Throwable) {
                 setStatus("Read error: ${t.message ?: "unknown"}", RED)
             } finally {
+                view.visibility = View.VISIBLE
+                control?.visibility = View.VISIBLE
                 scanning = false
-                bitmap.recycle()
+                bitmap?.recycle()
+                if (!success) {
+                    pendingFill = false
+                    openPanel()
+                } else if (pendingFill) {
+                    pendingFill = false
+                    startFill()
+                }
             }
         }
     }
@@ -817,20 +909,40 @@ class SolverService : Service() {
             setStatus("Finish number-pad setup first", CYAN)
             return
         }
+        if (AutoFillService.instance == null) {
+            setStatus("Enable Accessibility, then tap Fill", RED)
+            openPanel()
+            return
+        }
+        if (!hasBox || boxRect.width() < dp(90f)) {
+            setStatus("Tap Align and draw the grid box", RED)
+            openPanel()
+            return
+        }
+        // Always read the current board. That way a new game can never be
+        // filled with the previous game's solution.
+        setStatus("Checking board…", CYAN)
+        scanBoard(thenFill = true)
+    }
+
+    private fun startFill() {
         val given = puzzle
         val solved = solution
         if (given == null || solved == null) {
-            setStatus("Scan a board first", RED)
+            setStatus("Scan the board first", RED)
+            openPanel()
             return
         }
         val accessibility = AutoFillService.instance
         if (accessibility == null) {
             setStatus("Enable Accessibility, then tap Fill", RED)
+            openPanel()
             return
         }
         val gridBox = solutionRect ?: boxRect
         if (gridBox.width() < dp(90f) || gridBox.height() < dp(90f)) {
             setStatus("Scan the board first", RED)
+            openPanel()
             return
         }
 
@@ -840,6 +952,7 @@ class SolverService : Service() {
         }
         if (empties.isEmpty()) {
             setStatus("Nothing left to fill", MUTED)
+            openPanel()
             return
         }
 
@@ -874,6 +987,7 @@ class SolverService : Service() {
         }
         if (padLooksWrong) {
             setStatus("Pad points look wrong · tap Pad", RED)
+            openPanel()
             return
         }
 
@@ -900,6 +1014,7 @@ class SolverService : Service() {
                 val fastGuard = liveMistakes != null
                 if (baseline != null && baseline >= 3) {
                     setStatus("No mistakes left · restart the game", RED)
+                    openPanel()
                     return@launch
                 }
 
@@ -944,14 +1059,10 @@ class SolverService : Service() {
                                 withTimeoutOrNull(1500) { accessibility.clickUndo() }
                                 // The solution is no longer trustworthy. Force a
                                 // fresh scan so Fill cannot repeat the same mistake.
-                                puzzle = null
-                                solution = null
-                                solutionRect = null
-                                gridView?.puzzle = null
-                                gridView?.solution = null
-                                gridView?.solutionRect = null
+                                clearAnswers()
                                 setStatus("Mistake $current/3 · undo tapped · scan again", RED)
                                 toast("Mistake detected · undo tapped")
+                                openPanel()
                                 return@launch
                             }
                         }
@@ -961,6 +1072,7 @@ class SolverService : Service() {
             } catch (t: Throwable) {
                 setStatus("Fill stopped: ${t.message ?: "failed"}", RED)
                 toast("Fill stopped")
+                openPanel()
             } finally {
                 autoFilling = false
                 if (params != null && control != null) {
