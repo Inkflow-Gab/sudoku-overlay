@@ -159,27 +159,24 @@ class MainActivity : Activity() {
         setup.addView(serviceStatus)
 
         root.addView(sectionTitle("How to use"))
-        root.addView(stepCard("1", "Start the overlay", "Allow screen capture and choose Entire screen. The bubble floats above your Sudoku game."))
-        root.addView(stepCard("2", "Scan", "Tap the bubble → Scan. The app reads the whole screen, finds the 9×9 board automatically and paints green answers. No aligning or dragging needed."))
-        root.addView(stepCard("3", "Fill answers (optional)", "Enable Sudoku Overlay in Accessibility, then tap Fill answers. It reads the current board first, uses the game's own number-pad buttons and checks the mistake counter after every cell. If the pad is hidden from accessibility, tap Setup pad and touch the game's 1–9 buttons once."))
-        root.addView(stepCard("4", "Done", "Finished the puzzle or starting a new game? Tap Done. It clears the green answers and resets the board state without touching a saved pad calibration."))
+        root.addView(stepCard("1", "Start & position the bubble", "Allow screen capture and choose Entire screen. Drag the bubble anywhere — it snaps neatly to the nearest edge. Tap it to open or close the compact menu beside it."))
+        root.addView(stepCard("2", "Scan", "Tap the bubble → Scan. It finds the 9×9 grid automatically on Sudoku.com / Easybrain (light or dark) and other standard boards, ignores highlights and pencil notes, checks for a unique solution, then paints green answers in each empty cell."))
+        root.addView(stepCard("3", "Fill answers (optional)", "Enable Sudoku Overlay in Accessibility, then tap Fill answers. It re-reads the live board first, finds the game's number pad (below or beside the board) and watches the mistake counter. Tap the bubble anytime for Stop fill. If the pad isn't exposed to Accessibility, tap Pad and touch the game's 1–9 buttons once."))
+        root.addView(stepCard("4", "Clear for the next puzzle", "Tap Clear when starting a new game to remove painted answers without losing your pad setup. Exit closes the overlay completely."))
 
         root.addView(sectionTitle("Good to know"))
         root.addView(note(
-            "• The board is detected anywhere on screen — no alignment step.\n" +
-            "• Every scan is read twice and checked cell by cell, so a single bad OCR pass cannot put a wrong clue on the board.\n" +
-            "• Fill answers taps each empty cell, then its number button — roughly 25–40 seconds for a full extreme board.\n" +
-            "• The game's own number-pad buttons are used whenever accessibility exposes them; manual Setup pad is only a fallback.\n" +
-            "• If the mistake counter goes up, Fill stops and taps Undo.\n" +
-            "• Fill answers re-reads the board every time, so it is safe after a new game.\n" +
-            "• Tap Done to clear the old answers before starting the next puzzle.\n" +
-            "• Pencil notes are ignored automatically, but turning Pencil / Fast Pencil off gives the cleanest scan.\n" +
-            "• Keep the whole board visible on screen while scanning.\n" +
+            "• Works with selected-cell / row / column highlights, blue player digits vs dark givens, thick 3×3 borders, faint inner lines and missing outer borders.\n" +
+            "• Highlights, blue player digits and thick 3×3 borders are handled per cell; strict scans reject conflicts or ambiguous boards instead of guessing.\n" +
+            "• Fill answers re-reads the board every time, fills cell by cell and checks the result afterward, retrying cells that stayed empty.\n" +
+            "• If the mistake counter goes up, Fill stops immediately and taps Undo.\n" +
+            "• Pencil notes are ignored automatically, but turning Notes / Auto-notes off gives the cleanest scan.\n" +
+            "• Keep the whole board on screen while scanning; after rotating the phone, tap Scan once more.\n" +
             "• Everything runs on-device. No network permission, no accounts, no ads."
         ))
 
         root.addView(TextView(this).apply {
-            text = "Sudoku Overlay v1.6 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
+            text = "Sudoku Overlay v1.7 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
             textSize = 12f
             setTextColor(0xFF64748B.toInt())
             setPadding(0, dp(20f), 0, 0)

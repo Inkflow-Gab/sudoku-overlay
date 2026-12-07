@@ -80,22 +80,23 @@ class AutoFillService : AccessibilityService() {
 
     /**
      * Reads the real number-pad button bounds from the game's accessibility tree.
-     * This is exact, so it avoids OCR mistakes and tapping the wrong digit.
+     * Accepts a horizontal 1..9 row below the board or a row / 3x3 pad beside it
+     * (landscape and tablet layouts), while ignoring digits on the board itself.
      */
-    fun findNumberPad(gridBottom: Int): Map<Int, PointF>? {
+    fun findNumberPad(board: Rect): Map<Int, PointF>? {
         val root = rootInActiveWindow ?: return null
         val bounds = displayBounds()
+        val excluded = Rect(board).apply { inset(-dp(3f).toInt(), -dp(3f).toInt()) }
         val nodes = mutableListOf<PadNode>()
-        collectPadNodes(
-            root,
-            0,
-            (gridBottom - dp(6f).toInt()).coerceAtLeast(0),
-            bounds.width(),
-            bounds.height(),
-            nodes
-        )
+        collectPadNodes(root, 0, excluded, bounds.width(), bounds.height(), nodes)
         if (nodes.size < 9) return null
-        return selectPadRow(nodes)
+        return selectPadRow(nodes) ?: selectGridPad(nodes)
+    }
+
+    /** Backward-compatible overload when only the board's bottom edge is known. */
+    fun findNumberPad(gridBottom: Int): Map<Int, PointF>? {
+        val bounds = displayBounds()
+        return findNumberPad(Rect(0, 0, bounds.width(), gridBottom))
     }
 
     /** Reads the game's "Mistakes: 0/3" counter, or null when it isn't exposed. */
@@ -122,7 +123,7 @@ class AutoFillService : AccessibilityService() {
     private fun collectPadNodes(
         node: AccessibilityNodeInfo?,
         depth: Int,
-        minTop: Int,
+        board: Rect,
         screenW: Int,
         screenH: Int,
         out: MutableList<PadNode>
@@ -138,7 +139,7 @@ class AutoFillService : AccessibilityService() {
             val digit = parseDigit(raw) ?: continue
             val rect = Rect()
             node.getBoundsInScreen(rect)
-            if (rect.top < minTop) continue
+            if (board.contains(rect.centerX(), rect.centerY())) continue
             if (rect.left < -40 || rect.top < -40) continue
             if (rect.right > screenW + 40 || rect.bottom > screenH + 40) continue
             if (rect.width() < 4 || rect.height() < 10) continue
@@ -146,8 +147,55 @@ class AutoFillService : AccessibilityService() {
         }
 
         for (i in 0 until node.childCount) {
-            collectPadNodes(node.getChild(i), depth + 1, minTop, screenW, screenH, out)
+            collectPadNodes(node.getChild(i), depth + 1, board, screenW, screenH, out)
         }
+    }
+
+    /**
+     * Matches a 3x3 number pad beside the board in row-major (123/456/789),
+     * calculator (789/456/123) or column-major (147/258/369) order.
+     */
+    private fun selectGridPad(nodes: List<PadNode>): Map<Int, PointF>? {
+        val byDigit = nodes.groupBy { it.digit }
+        if ((1..9).any { byDigit[it].isNullOrEmpty() }) return null
+        // Prefer larger button containers over tiny remaining-count labels.
+        val chosen = HashMap<Int, PadNode>()
+        for (digit in 1..9) {
+            val options = byDigit[digit]!!
+            val tallest = options.maxOf { maxOf(it.width, it.height) }
+            chosen[digit] = options
+                .filter { maxOf(it.width, it.height) >= tallest * 0.8f }
+                .maxByOrNull { it.width * it.height }!!
+        }
+        val layouts: Array<IntArray> = arrayOf(
+            intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9),
+            intArrayOf(7, 8, 9, 4, 5, 6, 1, 2, 3),
+            intArrayOf(1, 4, 7, 2, 5, 8, 3, 6, 9),
+            intArrayOf(7, 4, 1, 8, 5, 2, 9, 6, 3)
+        )
+        for (layout in layouts) {
+            val colXs = Array(3) { c -> (0..2).map { r -> chosen[layout[r * 3 + c]]!!.x }.average().toFloat() }
+            val rowYs = Array(3) { r -> (0..2).map { c -> chosen[layout[r * 3 + c]]!!.y }.average().toFloat() }
+            val gapX = (colXs[2] - colXs[0]) / 2f
+            val gapY = (rowYs[2] - rowYs[0]) / 2f
+            if (gapX < dp(24f) || gapY < dp(24f)) continue
+            if (!(colXs[1] > colXs[0] && colXs[2] > colXs[1])) continue
+            if (!(rowYs[1] > rowYs[0] && rowYs[2] > rowYs[1])) continue
+            val evenX = abs((colXs[1] - colXs[0]) - gapX) <= gapX * 0.25f &&
+                abs((colXs[2] - colXs[1]) - gapX) <= gapX * 0.25f
+            val evenY = abs((rowYs[1] - rowYs[0]) - gapY) <= gapY * 0.25f &&
+                abs((rowYs[2] - rowYs[1]) - gapY) <= gapY * 0.25f
+            if (!evenX || !evenY) continue
+            val aligned = (0..8).all { slot ->
+                val node = chosen[layout[slot]]!!
+                abs(node.x - colXs[slot % 3]) <= gapX * 0.30f &&
+                    abs(node.y - rowYs[slot / 3]) <= gapY * 0.30f
+            }
+            if (aligned) {
+                return (1..9).associateWith { d -> PointF(chosen[d]!!.x, chosen[d]!!.y) }
+            }
+        }
+        return null
     }
 
     /**

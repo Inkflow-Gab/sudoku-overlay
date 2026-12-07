@@ -11,9 +11,11 @@ object SudokuSolver {
         var count = 0
         var first: IntArray? = null
         var timedOut = false
+        var nodes = 0
     }
 
     private const val FULL_MASK = (1 shl 10) - 2 // bits 1..9
+    private const val DEADLINE_CHECK_MASK = 0x3FF
 
     fun solve(puzzle: IntArray, timeoutMs: Long = 10_000L): IntArray? {
         if (puzzle.size != 81) return null
@@ -38,8 +40,12 @@ object SudokuSolver {
             boxes[box] = boxes[box] or bit
         }
 
-        val deadline = System.currentTimeMillis() + timeoutMs
-        return if (search(grid, rows, cols, boxes, deadline)) grid else null
+        if (timeoutMs <= 0L) {
+            return if (grid.all { it != 0 }) grid else null
+        }
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        val counter = Counter(1)
+        return if (search(grid, rows, cols, boxes, deadline, counter) && !counter.timedOut) grid else null
     }
 
     /**
@@ -69,7 +75,10 @@ object SudokuSolver {
             boxes[box] = boxes[box] or bit
         }
 
-        val deadline = System.currentTimeMillis() + timeoutMs
+        if (timeoutMs <= 0L) {
+            return if (grid.all { it != 0 }) Analysis(1, grid) else Analysis(2, null)
+        }
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         val counter = Counter(2)
         searchCount(grid, rows, cols, boxes, deadline, counter)
         if (counter.timedOut) return Analysis(2, null)
@@ -81,9 +90,13 @@ object SudokuSolver {
         rows: IntArray,
         cols: IntArray,
         boxes: IntArray,
-        deadline: Long
+        deadline: Long,
+        counter: Counter
     ): Boolean {
-        if (System.currentTimeMillis() > deadline) return false
+        if ((++counter.nodes and DEADLINE_CHECK_MASK) == 0 && System.nanoTime() > deadline) {
+            counter.timedOut = true
+            return false
+        }
 
         var bestIndex = -1
         var bestMask = 0
@@ -119,7 +132,14 @@ object SudokuSolver {
             cols[col] = cols[col] or bit
             boxes[box] = boxes[box] or bit
 
-            if (search(grid, rows, cols, boxes, deadline)) return true
+            if (search(grid, rows, cols, boxes, deadline, counter)) return true
+            if (counter.timedOut) {
+                grid[bestIndex] = 0
+                rows[row] = rows[row] xor bit
+                cols[col] = cols[col] xor bit
+                boxes[box] = boxes[box] xor bit
+                return false
+            }
 
             grid[bestIndex] = 0
             rows[row] = rows[row] xor bit
@@ -139,7 +159,7 @@ object SudokuSolver {
         counter: Counter
     ) {
         if (counter.count >= counter.limit || counter.timedOut) return
-        if (System.currentTimeMillis() > deadline) {
+        if ((++counter.nodes and DEADLINE_CHECK_MASK) == 0 && System.nanoTime() > deadline) {
             counter.timedOut = true
             return
         }

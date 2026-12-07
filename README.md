@@ -1,48 +1,46 @@
 # Sudoku Overlay
 
-An Android floating scanner + offline Sudoku solver.
+An Android floating scanner + offline Sudoku solver, tuned for Sudoku.com / Easybrain (`com.easybrain.sudoku.android`) and standard light/dark 9×9 boards.
 
-- Minimal floating bubble lives on top of your Sudoku game.
-- Tap the bubble, tap **Scan**. The app reads the whole screen, finds the 9×9 board automatically, reads the clues with ML Kit, solves them in milliseconds and paints green answers over the empty cells. No alignment step.
-- **Sudoku-constrained OCR**: every board is read three times (grayscale, black/white, per-cell). If digits disagree or duplicates appear, alternative readings are tested against the Sudoku solver until a unique solution is found — so a single misread clue can't break the scan.
-- Small pencil notes are ignored instead of being mistaken for clues.
-- Optional **Fill answers** button (Accessibility service) taps each empty cell and its number button. The game's own accessibility pad bounds are used and refreshed while filling; manual calibration is only a fallback. It re-reads the board first, so starting a new game is safe, and stops + taps Undo if the mistake counter goes up.
-- Fill verifies the completed board by re-reading it with the overlay hidden, and retries any cell it can't confirm.
-- **Done** clears the green answers and resets the board state before the next puzzle. It keeps the saved number-pad calibration.
-- Turn off the game's **Pencil / Fast Pencil** mode before Fill; otherwise the digits are entered as notes.
-- The number pad is read from the game's accessibility tree when possible. Otherwise **Setup pad** lets you touch the game's 1–9 buttons once; calibrated buttons are remembered.
-- No network, no accounts, no ads. Everything is on-device.
+- **Compact floating bubble + menu**: drag the bubble anywhere (it snaps to the nearest screen edge). The bubble and its menu are separate overlay windows, so opening or closing the menu never moves the bubble, stretches, or runs off-screen. The menu opens to whichever side has room, stays inside system-bar/cutout insets, and re-fits on rotation.
+- **Automatic board detection (`BoardDetector`)**: finds all ten grid lines in each axis using local-contrast ridges, harmonic 10-line comb fitting and robust per-line refinement. Handles Easybrain's selected-cell / row / column / same-digit highlights, thick 3×3 separators with faint inner lines, rounded or missing outer borders, full-bleed boards, dark themes, cards/dimmed screens and portrait or landscape layouts — no alignment box needed.
+- **Highlight- and note-aware OCR (`GridReader`)**: classifies each cell's ink (luminance + chroma, connected components, glyph height/share) to separate clues from 3×3 pencil notes, normalises every cell against its own background, masks grid lines before whole-board ML Kit passes, re-reads only uncertain cells on isolated crops, maps common lookalikes (`I/l → 1`, `S → 5`, `B → 8`), and checks the result with the solver. Strict scans require ≥17 conflict-free clues and a **unique solution**; bounded solver-guided repair only accepts unambiguous fixes.
+- **Exact answer overlay (`GridOverlayView`)**: centres each green answer on the detected cell lines (not an average cell size) and maps screen pixels into the overlay window so system bars don't shift digits.
+- **Safe auto-fill (`SolverService` + `AutoFillService`)**: re-reads the live board before every fill, finds the game's own 1–9 pad via Accessibility (horizontal row below the board or 3×3 / row pad beside it) with OCR and one-time manual **Pad** calibration as fallbacks, watches the mistake counter and taps **Undo** + stops if a mistake appears, then verifies the filled board with overlays hidden and retries cells that stayed empty. Tap the bubble anytime during fill for **Stop fill**.
+- **Clear / Pad / Exit**: **Clear** removes painted answers for the next puzzle without losing your pad setup; **Exit** closes the overlay.
+- No network permission, no accounts, no ads. Everything runs on-device.
 
 ## Permissions
 
-- **Display over other apps** – for the floating overlay.
-- **Screen capture (MediaProjection)** – one-time consent per session; used only when you tap Scan or when Fill checks the mistake counter.
-- **Accessibility (optional)** – only for auto-fill taps and reading the game's number-pad buttons. No screen content is sent anywhere.
+- **Display over other apps** – for the floating bubble, menu and answer layer.
+- **Screen capture (MediaProjection)** – consent per session; captures are taken with overlay windows hidden and stay on-device.
+- **Accessibility (optional)** – only for auto-fill taps, Undo, and reading the game's number-pad buttons and mistake counter.
 
 ## Build
 
-The APK is built by GitHub Actions on every push to `main`.
-Download `sudoku-overlay-debug-apk` from the latest workflow run's Artifacts section.
+The APK is built by GitHub Actions on pushes to `main`, pull requests, and manual runs (`workflow_dispatch`).
+Download `sudoku-overlay-debug-apk` from the workflow run's Artifacts section.
 
-To build locally:
+To build locally (Android SDK 35, JDK 17, Gradle 8.9 — no wrapper is checked in):
 
 ```bash
-./gradlew :app:assembleDebug
+gradle :app:assembleDebug
 ```
 
-(Android SDK 35, JDK 17, Gradle 8.9.)
+Debug builds use `keystore/debug.keystore` (`stableDebug`), so updates install in place over earlier debug builds.
 
 ## Using it
 
-1. Install `app-debug.apk` (installs over v1.3/v1.4 thanks to the same signing key).
-2. Open **Sudoku Overlay** → grant overlay permission.
+1. Install `app-debug.apk`, open **Sudoku Overlay**, and grant **Display over other apps**.
+2. (Optional) Enable **Sudoku Overlay** in **Settings → Accessibility** for auto-fill.
 3. Tap **Start overlay** → allow screen capture → choose **Entire screen**.
-4. Open your Sudoku game.
-5. Tap the bubble → **Scan**. The board is found automatically; no aligning is needed.
-6. Green answers appear.
-7. Optional: enable the overlay in Accessibility, then **Fill answers**. If the game hides its pad from accessibility, tap **Setup pad** and touch the game's 1–9 buttons once.
-8. Tap **Done** when the puzzle is finished or before starting a new game. The next **Scan** or **Fill answers** reads the new board from scratch.
+4. Open your Sudoku game with the full 9×9 board visible (turning Notes / Auto-notes off gives the cleanest scan).
+5. Drag the bubble out of the way, tap it → **Scan**. Green answers fade into the empty cells.
+6. Tap **Fill answers** to enter them automatically; tap the bubble → **Stop fill** to stop early. If the game hides its number pad from both Accessibility and OCR, tap **Pad** and touch the game's 1–9 buttons once.
+7. Tap **Clear** before the next puzzle (or just tap **Scan** / **Fill answers** again — both read from scratch). After rotating the phone, tap **Scan** once more.
 
-## Layout caveat
+## Troubleshooting
 
-Pencil notes are detected by size and ignored, but a very unusual note style may still confuse OCR. If a scan is rejected, clear the notes or tap Done and scan again.
+- **"Board not found"** – keep the entire 9×9 grid on screen and dismiss pop-ups / level-complete dialogs covering it.
+- **"Conflicting digits" / "No solution" / "Board looks ambiguous"** – a wrong user entry on the board, heavy pencil marks, or an occlusion made the clues inconsistent; the scanner rejects the board rather than guessing.
+- **Pencil notes** are filtered by glyph size and component shape; very large custom note fonts can still look like clues, so disabling notes is recommended before scanning or filling.
