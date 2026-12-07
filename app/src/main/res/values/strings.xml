@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Sudoku Overlay</string>
+    <string name="accessibility_description">Lets Sudoku Overlay tap the number pad and fill a solved board when you press Fill. No screen content is read or sent anywhere by this service.</string>
+</resources>
