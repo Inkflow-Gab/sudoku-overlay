@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -101,6 +102,7 @@ class SolverService : Service() {
     private var hasBox = false
     private var puzzle: IntArray? = null
     private var solution: IntArray? = null
+    private var solutionRect: RectF? = null
 
     private var adjustMode = false
     private var scanning = false
@@ -256,10 +258,9 @@ class SolverService : Service() {
     private fun showOverlays() {
         if (controlView != null || gridView != null) return
         if (!hasBox) {
-            val size = screenW * 0.78f
-            val left = (screenW - size) / 2f
-            val top = (screenH - size) / 2f
-            boxRect = RectF(left, top, left + size, top + size)
+            val top = screenH * 0.08f
+            val bottom = screenH * 0.85f
+            boxRect = RectF(0f, top, screenW.toFloat(), bottom)
             hasBox = true
         }
 
@@ -269,6 +270,15 @@ class SolverService : Service() {
             onBoxChanged = { updated ->
                 boxRect = RectF(updated)
                 hasBox = true
+                if (this@SolverService.puzzle != null || this@SolverService.solution != null) {
+                    this@SolverService.puzzle = null
+                    this@SolverService.solution = null
+                    this@SolverService.solutionRect = null
+                    this.puzzle = null
+                    this.solution = null
+                    this.solutionRect = null
+                    setStatus("Box moved — scan again.", MUTED)
+                }
             }
             onPadTapped = { digit, x, y -> handlePadTap(digit, x, y) }
         }
@@ -522,8 +532,10 @@ class SolverService : Service() {
         }
         puzzle = null
         solution = null
+        solutionRect = null
         gridView?.puzzle = null
         gridView?.solution = null
+        gridView?.solutionRect = null
         setStatus("Cleared", MUTED)
     }
 
@@ -597,9 +609,16 @@ class SolverService : Service() {
                 solution = solved
                 view.puzzle = readPuzzle
                 view.solution = solved
+                val renderRect = result.gridRect?.let { rect ->
+                    val sx = screenW.toFloat() / bitmap.width.coerceAtLeast(1)
+                    val sy = screenH.toFloat() / bitmap.height.coerceAtLeast(1)
+                    RectF(rect.left * sx, rect.top * sy, rect.right * sx, rect.bottom * sy)
+                } ?: box
+                solutionRect = renderRect
+                view.solutionRect = renderRect
 
                 val autoPad = withContext(Dispatchers.Default) {
-                    reader.detectNumberPad(bitmap, imageBox)
+                    reader.detectNumberPad(bitmap, result.gridRect ?: imageBox)
                 }
                 when {
                     autoPad != null && autoPad.size == 9 -> {
@@ -707,8 +726,9 @@ class SolverService : Service() {
             setStatus("Enable Accessibility for Sudoku Overlay, then tap Fill.", RED)
             return
         }
-        if (!hasBox || boxRect.width() < dp(90f)) {
-            setStatus("Set the grid box first", RED)
+        val gridBox = solutionRect ?: boxRect
+        if (gridBox.width() < dp(90f)) {
+            setStatus("Scan the board first", RED)
             return
         }
 
@@ -721,7 +741,7 @@ class SolverService : Service() {
             return
         }
 
-        val box = RectF(boxRect)
+        val box = RectF(gridBox)
         val pad = padPoints.toMap()
         val total = empties.size
         autoFilling = true
@@ -742,16 +762,22 @@ class SolverService : Service() {
                     val col = index % 9
                     val cellX = box.left + (col + 0.5f) * cellW
                     val cellY = box.top + (row + 0.5f) * cellH
-                    if (!accessibility.tap(cellX, cellY)) {
+                    val cellTapped = withTimeoutOrNull(1500) {
+                        accessibility.tap(cellX, cellY)
+                    } ?: false
+                    if (!cellTapped) {
                         throw IllegalStateException("the system refused a tap")
                     }
-                    delay(130)
+                    delay(140)
                     val padPoint = pad[value]
                         ?: throw IllegalStateException("no saved pad button for $value")
-                    if (!accessibility.tap(padPoint.x, padPoint.y)) {
+                    val padTapped = withTimeoutOrNull(1500) {
+                        accessibility.tap(padPoint.x, padPoint.y)
+                    } ?: false
+                    if (!padTapped) {
                         throw IllegalStateException("the system refused a tap")
                     }
-                    delay(100)
+                    delay(90)
                     done++
                     if (done % 3 == 0) setStatus("Auto-fill: $done/$total", CYAN)
                 }

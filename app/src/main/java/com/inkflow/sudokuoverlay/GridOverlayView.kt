@@ -39,6 +39,13 @@ class GridOverlayView(context: Context) : View(context) {
             invalidate()
         }
 
+    /** Grid bounds detected by the OCR, in screen pixels. Digits are drawn here. */
+    var solutionRect: RectF? = null
+        set(value) {
+            field = value?.let { RectF(it) }
+            invalidate()
+        }
+
     var adjustMode: Boolean = false
         set(value) {
             field = value
@@ -152,8 +159,9 @@ class GridOverlayView(context: Context) : View(context) {
         val given = puzzle
         val solved = solution
         if (given != null && solved != null && given.size == 81 && solved.size == 81) {
-            val cw = rect.width() / 9f
-            val ch = rect.height() / 9f
+            val digitsRect = solutionRect ?: rect
+            val cw = digitsRect.width() / 9f
+            val ch = digitsRect.height() / 9f
             val textSize = min(cw, ch) * 0.70f
             digitFill.textSize = textSize
             digitStroke.textSize = textSize
@@ -163,8 +171,8 @@ class GridOverlayView(context: Context) : View(context) {
                 if (given[i] != 0 || solved[i] == 0) continue
                 val col = i % 9
                 val row = i / 9
-                val cx = rect.left + (col + 0.5f) * cw
-                val cy = rect.top + (row + 0.5f) * ch + baseline
+                val cx = digitsRect.left + (col + 0.5f) * cw
+                val cy = digitsRect.top + (row + 0.5f) * ch + baseline
                 val text = solved[i].toString()
                 canvas.drawText(text, cx, cy, digitStroke)
                 canvas.drawText(text, cx, cy, digitFill)

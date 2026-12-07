@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Path
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 /**
  * Optional accessibility service used only by the Fill (auto-play) button.
@@ -49,11 +51,26 @@ class AutoFillService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun tap(x: Float, y: Float): Boolean {
+    /**
+     * Dispatches a tap and waits for the system to finish it, so the next tap is
+     * never sent while the game is still handling the previous one.
+     */
+    suspend fun tap(x: Float, y: Float): Boolean = suspendCancellableCoroutine { continuation ->
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 45L))
             .build()
-        return dispatchGesture(gesture, null, null)
+        val callback = object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                if (continuation.isActive) continuation.resume(true)
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                if (continuation.isActive) continuation.resume(false)
+            }
+        }
+        if (!dispatchGesture(gesture, callback, null)) {
+            if (continuation.isActive) continuation.resume(false)
+        }
     }
 }
