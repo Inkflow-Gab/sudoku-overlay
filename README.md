@@ -2,10 +2,12 @@
 
 An Android floating scanner + offline Sudoku solver.
 
-- Minimal floating bubble lives on top of other apps.
+- Minimal floating bubble lives on top of your Sudoku game.
 - Tap the bubble, tap **Scan**. The app reads the whole screen, finds the 9×9 board automatically, reads the clues with ML Kit, solves them in milliseconds and paints green answers over the empty cells. No alignment step.
-- Every board is OCR'd twice (grayscale and black/white) and disagreements are re-read cell by cell. Small pencil notes are ignored instead of being mistaken for clues.
+- **Sudoku-constrained OCR**: every board is read three times (grayscale, black/white, per-cell). If digits disagree or duplicates appear, alternative readings are tested against the Sudoku solver until a unique solution is found — so a single misread clue can't break the scan.
+- Small pencil notes are ignored instead of being mistaken for clues.
 - Optional **Fill answers** button (Accessibility service) taps each empty cell and its number button. The game's own accessibility pad bounds are used and refreshed while filling; manual calibration is only a fallback. It re-reads the board first, so starting a new game is safe, and stops + taps Undo if the mistake counter goes up.
+- Fill verifies the completed board by re-reading it with the overlay hidden, and retries any cell it can't confirm.
 - **Done** clears the green answers and resets the board state before the next puzzle. It keeps the saved number-pad calibration.
 - Turn off the game's **Pencil / Fast Pencil** mode before Fill; otherwise the digits are entered as notes.
 - The number pad is read from the game's accessibility tree when possible. Otherwise **Setup pad** lets you touch the game's 1–9 buttons once; calibrated buttons are remembered.
@@ -32,7 +34,7 @@ To build locally:
 
 ## Using it
 
-1. Install `app-debug.apk`.
+1. Install `app-debug.apk` (installs over v1.3/v1.4 thanks to the same signing key).
 2. Open **Sudoku Overlay** → grant overlay permission.
 3. Tap **Start overlay** → allow screen capture → choose **Entire screen**.
 4. Open your Sudoku game.

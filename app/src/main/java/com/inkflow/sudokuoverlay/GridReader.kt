@@ -143,14 +143,16 @@ class GridReader(context: Context) : Closeable {
         val cellW = grid.width() / 9f
         val cellH = grid.height() / 9f
         val puzzle = IntArray(81)
+        val candidates = Array(81) { mutableSetOf<Int>() }
         var givens = 0
         var unknown = 0
         val unknownCells = mutableListOf<String>()
 
         try {
-            // Two independent row passes: grayscale and a hard black/white
-            // threshold. Disagreements are re-read cell by cell, so one noisy
-            // OCR pass cannot silently put a wrong clue on the board.
+            // Three independent OCR passes: grayscale, black/white threshold,
+            // and per-cell recognition on both images. Collecting every reading
+            // lets us resolve conflicts with Sudoku constraints instead of
+            // failing the whole scan when one digit is misread.
             val rowGray = recognizeRows(normalized, detected, cellW, cellH)
             val rowBinary = recognizeRows(binary, detected, cellW, cellH)
             for (row in 0 until 9) {
@@ -172,18 +174,21 @@ class GridReader(context: Context) : Closeable {
 
                     val a = rowGray.digits[index]
                     val b = rowBinary.digits[index]
+                    val c = recognizeCell(normalized, w, h, left, top, cellW, cellH)
+                    val d = recognizeCell(binary, w, h, left, top, cellW, cellH)
+
+                    // Collect every digit reading as a candidate.
+                    for (v in listOf(a, b, c, d)) {
+                        if (v in 1..9) candidates[index] += v
+                    }
+
+                    // Primary reading: majority vote across all passes.
                     val digit = when {
                         a in 1..9 && b in 1..9 && a == b -> a
-                        a in 1..9 && b in 1..9 -> {
-                            val c = recognizeCell(normalized, w, h, left, top, cellW, cellH)
-                            val d = recognizeCell(binary, w, h, left, top, cellW, cellH)
-                            majority(a, b, c, d)
-                        }
+                        a in 1..9 && b in 1..9 -> majority(a, b, c, d)
                         a in 1..9 -> a
                         b in 1..9 -> b
                         else -> {
-                            val c = recognizeCell(normalized, w, h, left, top, cellW, cellH)
-                            val d = recognizeCell(binary, w, h, left, top, cellW, cellH)
                             if (c in 1..9 && c == d) c else 0
                         }
                     }
@@ -204,18 +209,27 @@ class GridReader(context: Context) : Closeable {
         var duplicates = findDuplicates(puzzle)
         if (duplicates.isNotEmpty()) {
             Log.w(TAG, "duplicate readings at ${duplicates.joinToString()}")
-            // A single bad cell is common; re-read the conflicting cells on both
-            // images and keep the value both passes agree on.
+            // Re-read conflicting cells on both images first.
             rereadCells(normalizedFor(gray, w, h), binaryFor(gray, w, h, bg), grid, cellW, cellH, puzzle, duplicates)
             duplicates = findDuplicates(puzzle)
             if (duplicates.isNotEmpty() && strict) {
-                return Result(
-                    null,
-                    givens,
-                    "Two cells were read as the same digit. Keep the board clear and scan again.",
-                    true,
-                    gridFull
-                )
+                // Sudoku-constrained resolution: try alternative OCR readings
+                // for conflicting cells until the board has a unique solution.
+                val resolved = resolveWithCandidates(puzzle, candidates, duplicates)
+                if (resolved != null) {
+                    System.arraycopy(resolved, 0, puzzle, 0, 81)
+                    duplicates = findDuplicates(puzzle)
+                    // Re-count givens from resolved puzzle.
+                    givens = puzzle.count { it in 1..9 }
+                } else {
+                    return Result(
+                        null,
+                        givens,
+                        "Two cells were read as the same digit. Keep the board clear and scan again.",
+                        true,
+                        gridFull
+                    )
+                }
             }
         }
 
@@ -873,6 +887,69 @@ class GridReader(context: Context) : Closeable {
             }
         }
         return bad
+    }
+
+    /**
+     * When OCR produces duplicate digits (same digit in a row, column or box),
+     * tries alternative readings from the candidate sets collected during OCR.
+     * Returns a resolved puzzle with no duplicates and a unique Sudoku solution,
+     * or null if no combination of alternative readings works.
+     */
+    private fun resolveWithCandidates(
+        puzzle: IntArray,
+        candidates: Array<MutableSet<Int>>,
+        duplicates: Set<Int>
+    ): IntArray? {
+        // Cells involved in duplicates that have alternative candidates.
+        val altMap = mutableMapOf<Int, List<Int>>()
+        for (i in duplicates) {
+            val primary = puzzle[i]
+            val alts = candidates[i].filter { it != primary }.sorted()
+            if (alts.isNotEmpty()) altMap[i] = alts
+        }
+        if (altMap.isEmpty()) return null
+
+        val entries = altMap.entries.toList()
+
+        // Try changing one cell at a time (covers most single-digit misreads).
+        for ((index, alts) in entries) {
+            for (alt in alts) {
+                val trial = puzzle.copyOf()
+                trial[index] = alt
+                if (findDuplicates(trial).isEmpty()) {
+                    val analysis = SudokuSolver.analyze(trial)
+                    if (analysis.solutions == 1 && analysis.solution != null) {
+                        return trial
+                    }
+                }
+            }
+        }
+
+        // Try changing two cells at a time (covers two-digit misreads).
+        val maxCombos = 2000
+        var combos = 0
+        for (i in entries.indices) {
+            for (j in i + 1 until entries.size) {
+                val (ci, ai) = entries[i]
+                val (cj, aj) = entries[j]
+                for (a1 in ai) {
+                    for (a2 in aj) {
+                        val trial = puzzle.copyOf()
+                        trial[ci] = a1
+                        trial[cj] = a2
+                        if (findDuplicates(trial).isEmpty()) {
+                            val analysis = SudokuSolver.analyze(trial)
+                            if (analysis.solutions == 1 && analysis.solution != null) {
+                                return trial
+                            }
+                        }
+                        combos++
+                        if (combos >= maxCombos) return null
+                    }
+                }
+            }
+        }
+        return null
     }
 
     private fun puzzleString(puzzle: IntArray): String {

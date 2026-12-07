@@ -319,15 +319,16 @@ class SolverService : Service() {
             gravity = Gravity.TOP
         }
 
+        // Compact floating panel: icon + label rows, rounded card, minimal footprint.
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(20f).toFloat()
-                setColor(0xF20B1220.toInt())
-                setStroke(dp(1f), 0x1FFFFFFF)
+                cornerRadius = dp(18f).toFloat()
+                setColor(0xEA0B1220.toInt())
+                setStroke(dp(1f), 0x2FFFFFFF)
             }
-            setPadding(dp(10f), dp(10f), dp(10f), dp(8f))
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             visibility = View.GONE
             alpha = 0f
         }
@@ -335,46 +336,61 @@ class SolverService : Service() {
 
         val status = TextView(this).apply {
             text = "Ready"
-            textSize = 10.5f
+            textSize = 11f
             setTextColor(MUTED)
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
-            setLineSpacing(dp(1f).toFloat(), 1f)
-            setPadding(dp(4f), 0, dp(4f), dp(8f))
+            setLineSpacing(dp(1.2f).toFloat(), 1f)
+            setPadding(0, 0, 0, dp(8f))
         }
         statusLabel = status
         panel.addView(status, mmpw())
 
         panel.addView(
-            actionButton("Scan", MINT, INK, 13f, dp(11f)) { scanBoard() },
-            mmpw()
+            iconActionButton("Scan", "▶", MINT, INK) { scanBoard() },
+            mmpw(top = 6)
         )
         panel.addView(
-            actionButton("Fill answers", 0x14FFFFFF, 0xFFE6EDF7.toInt(), 12.5f, dp(10f)) {
+            iconActionButton("Fill answers", "✓", 0x14FFFFFF, 0xFFE6EDF7.toInt()) {
                 autoFill()
             },
             mmpw(top = 6)
         )
         panel.addView(
-            actionButton("Done · clear answers", 0x1434D399, MINT, 11.5f, dp(8f)) {
+            iconActionButton("Done · clear", "✕", 0x1434D399, MINT) {
                 done()
             },
             mmpw(top = 6)
         )
-        panel.addView(buildGhostRow(), mmpw(top = 4))
+
+        val divider = View(this).apply {
+            backgroundColor = 0x2FFFFFFF
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1f)
+            )
+        }
+        panel.addView(divider, mmpw(top = 8))
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        row.addView(iconGhostButton("Setup pad", "⚙") { startPadCalibration() })
+        row.addView(iconGhostButton("Exit", "⏻") { stopSelf() })
+        panel.addView(row, mmpw(top = 8))
 
         root.addView(
             panel,
-            LinearLayout.LayoutParams(dp(184f), LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { rightMargin = dp(8f) }
+            LinearLayout.LayoutParams(dp(170f), LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { rightMargin = dp(10f) }
         )
 
         val bubble = BubbleView(this).apply {
             contentDescription = "Sudoku overlay menu"
             setOnTouchListener(makeDragListener(root))
         }
-        root.addView(bubble, LinearLayout.LayoutParams(dp(52f), dp(52f)))
+        root.addView(bubble, LinearLayout.LayoutParams(dp(56f), dp(56f)))
         return root
     }
 
@@ -391,70 +407,96 @@ class SolverService : Service() {
             setColor(color)
         }
 
-    private fun actionButton(
+    private fun iconActionButton(
         label: String,
+        icon: String,
         background: Int,
         textColor: Int,
-        textSize: Float,
-        verticalPadding: Int,
         onTap: () -> Unit
-    ): TextView {
-        return TextView(this).apply {
-            text = label
-            this.textSize = textSize
-            setTextColor(textColor)
-            gravity = Gravity.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            letterSpacing = 0.01f
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onTap()
             }
-            this.background = RippleDrawable(
+            background = RippleDrawable(
                 ColorStateList.valueOf(0x33FFFFFF),
                 rounded(background, 12f),
                 null
             )
-            setPadding(dp(8f), verticalPadding, dp(8f), verticalPadding)
+            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
         }
-    }
 
-    private fun buildGhostRow(): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val iconTv = TextView(this).apply {
+            text = icon
+            textSize = 16f
+            setTextColor(textColor)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(dp(24f), LinearLayout.LayoutParams.WRAP_CONTENT)
             gravity = Gravity.CENTER
         }
-        row.addView(ghostButton("Setup pad") { startPadCalibration() })
-        row.addView(ghostButton("Exit") { stopSelf() })
+
+        val labelTv = TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            setTextColor(textColor)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+
+        row.addView(iconTv)
+        row.addView(labelTv)
         return row
     }
 
-    private fun ghostButton(label: String, onTap: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            textSize = 10.5f
-            setTextColor(MUTED)
+    private fun iconGhostButton(label: String, icon: String, onTap: () -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             isClickable = true
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onTap()
             }
-            setPadding(dp(4f), dp(9f), dp(4f), dp(9f))
             background = RippleDrawable(
                 ColorStateList.valueOf(0x22FFFFFF),
                 rounded(0x00000000, 10f),
                 null
             )
+            setPadding(dp(6f), dp(8f), dp(6f), dp(8f))
             layoutParams = LinearLayout.LayoutParams(
-                0,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
             )
         }
+
+        val iconTv = TextView(this).apply {
+            text = icon
+            textSize = 12f
+            setTextColor(MUTED)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(dp(20f), LinearLayout.LayoutParams.WRAP_CONTENT)
+            gravity = Gravity.CENTER
+        }
+
+        val labelTv = TextView(this).apply {
+            text = label
+            textSize = 10f
+            setTextColor(MUTED)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+
+        row.addView(iconTv)
+        row.addView(labelTv)
+        return row
     }
+
+    // Ghost row replaced by inline icon buttons in buildControlView.
+    private fun buildGhostRow(): View = View(this)
 
     private fun makeDragListener(root: View): View.OnTouchListener {
         return object : View.OnTouchListener {

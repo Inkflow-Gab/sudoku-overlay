@@ -7,8 +7,8 @@ import android.view.View
 import kotlin.math.min
 
 /**
- * Minimal floating bubble: a dark disc, a thin mint ring and a 3×3 dot grid.
- * The centre dot is brighter so the icon reads as a Sudoku board.
+ * Floating bubble: a dark disc with a mint ring and a Sudoku-grid dot pattern
+ * (bright centre dot). Scales down briefly when dragged.
  */
 class BubbleView(context: Context) : View(context) {
 
@@ -21,34 +21,44 @@ class BubbleView(context: Context) : View(context) {
     }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.4f)
-        color = 0xFF34D399.toInt()
+        strokeWidth = dp(1.6f)
+        color = 0xFF00E676.toInt()
     }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0xFF34D399.toInt()
+        color = 0xFF00E676.toInt()
     }
     private val dotDim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0x8034D399.toInt()
+    }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x3300E676.toInt()
     }
 
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
         val radius = min(width, height) / 2f - dp(1.5f)
+
+        // Soft outer glow
+        canvas.drawCircle(cx, cy, radius + dp(3f), glow)
+        // Main disc
         canvas.drawCircle(cx, cy, radius, fill)
+        // Mint ring
         canvas.drawCircle(cx, cy, radius, ring)
 
-        val gap = dp(5.2f)
-        val dotRadius = dp(1.55f)
+        val gap = dp(6f)
+        val dotRadius = dp(2f)
+        val centerDotRadius = dp(2.6f)
         for (row in 0..2) {
             for (col in 0..2) {
                 val paint = if (row == 1 && col == 1) dot else dotDim
                 canvas.drawCircle(
                     cx + (col - 1) * gap,
                     cy + (row - 1) * gap,
-                    dotRadius,
+                    if (row == 1 && col == 1) centerDotRadius else dotRadius,
                     paint
                 )
             }

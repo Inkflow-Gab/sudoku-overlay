@@ -179,7 +179,7 @@ class MainActivity : Activity() {
         ))
 
         root.addView(TextView(this).apply {
-            text = "Sudoku Overlay v1.4 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
+            text = "Sudoku Overlay v1.5 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
             textSize = 12f
             setTextColor(0xFF64748B.toInt())
             setPadding(0, dp(20f), 0, 0)
