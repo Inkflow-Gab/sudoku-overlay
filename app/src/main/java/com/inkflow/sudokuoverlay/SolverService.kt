@@ -365,7 +365,7 @@ class SolverService : Service() {
         )
 
         val divider = View(this).apply {
-            backgroundColor = 0x2FFFFFFF
+            setBackgroundColor(0x2FFFFFFF.toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(1f)
             )
@@ -455,7 +455,7 @@ class SolverService : Service() {
     }
 
     private fun iconGhostButton(label: String, icon: String, onTap: () -> Unit): LinearLayout {
-        val row = LinearLayout(this).apply {
+        return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             isClickable = true
@@ -472,27 +472,26 @@ class SolverService : Service() {
             layoutParams = LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
             )
-        }
 
-        val iconTv = TextView(this).apply {
-            text = icon
-            textSize = 12f
-            setTextColor(MUTED)
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(dp(20f), LinearLayout.LayoutParams.WRAP_CONTENT)
-            gravity = Gravity.CENTER
-        }
+            val iconTv = TextView(this@SolverService).apply {
+                text = icon
+                textSize = 12f
+                setTextColor(MUTED)
+                typeface = Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(dp(20f), LinearLayout.LayoutParams.WRAP_CONTENT)
+                gravity = Gravity.CENTER
+            }
 
-        val labelTv = TextView(this).apply {
-            text = label
-            textSize = 10f
-            setTextColor(MUTED)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
+            val labelTv = TextView(this@SolverService).apply {
+                text = label
+                textSize = 10f
+                setTextColor(MUTED)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
 
-        row.addView(iconTv)
-        row.addView(labelTv)
-        return row
+            addView(iconTv)
+            addView(labelTv)
+        }
     }
 
     // Ghost row replaced by inline icon buttons in buildControlView.
