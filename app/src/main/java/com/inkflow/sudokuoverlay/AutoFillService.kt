@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.Rect
+import android.os.Build
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -70,9 +72,15 @@ class AutoFillService : AccessibilityService() {
      */
     fun findNumberPad(gridBottom: Int): Map<Int, PointF>? {
         val root = rootInActiveWindow ?: return null
-        val metrics = resources.displayMetrics
-        val screenW = metrics.widthPixels
-        val screenH = metrics.heightPixels
+        // Accessibility bounds and tap coordinates use the full display. Use
+        // maximumWindowMetrics so a navigation bar never hides the pad row.
+        val bounds = if (Build.VERSION.SDK_INT >= 30) {
+            getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
+        } else {
+            null
+        }
+        val screenW = bounds?.width() ?: resources.displayMetrics.widthPixels
+        val screenH = bounds?.height() ?: resources.displayMetrics.heightPixels
         val nodes = mutableListOf<PadNode>()
         collectPadNodes(
             root,

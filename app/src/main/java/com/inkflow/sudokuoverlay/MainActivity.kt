@@ -160,26 +160,26 @@ class MainActivity : Activity() {
 
         root.addView(sectionTitle("How to use"))
         root.addView(stepCard("1", "Start the overlay", "Allow screen capture and choose Entire screen. The bubble floats above your Sudoku game."))
-        root.addView(stepCard("2", "Position the box", "Tap the bubble → Align. Drag the mint box around the outside of the 9×9 grid; the corner dots resize it. Tap Align again to lock it."))
-        root.addView(stepCard("3", "Scan", "Tap Scan. The app snaps to the grid lines, reads the clues and paints green answers over the empty cells."))
-        root.addView(stepCard("4", "Fill answers (optional)", "Enable Sudoku Overlay in Accessibility, then tap Fill answers. It always reads the current board first, so a new game is safe. If the app doesn't recognise the number pad, tap Pad and touch the game's 1–9 buttons once. Calibrated buttons are remembered."))
-        root.addView(stepCard("5", "Done", "Finished the puzzle or starting a new game? Tap Done. It clears the green answers and resets the board state without touching the saved number pad."))
+        root.addView(stepCard("2", "Scan", "Tap the bubble → Scan. The app reads the whole screen, finds the 9×9 board automatically and paints green answers. No aligning or dragging needed."))
+        root.addView(stepCard("3", "Fill answers (optional)", "Enable Sudoku Overlay in Accessibility, then tap Fill answers. It reads the current board first, uses the game's own number-pad buttons and checks the mistake counter after every cell. If the pad is hidden from accessibility, tap Setup pad and touch the game's 1–9 buttons once."))
+        root.addView(stepCard("4", "Done", "Finished the puzzle or starting a new game? Tap Done. It clears the green answers and resets the board state without touching a saved pad calibration."))
 
         root.addView(sectionTitle("Good to know"))
         root.addView(note(
-            "• The green answers are shown exactly over the cells they belong to.\n" +
-            "• Fill answers taps each empty cell, then its number button — roughly 15–25 seconds for a full extreme board.\n" +
+            "• The board is detected anywhere on screen — no alignment step.\n" +
+            "• Every scan is read twice and checked cell by cell, so a single bad OCR pass cannot put a wrong clue on the board.\n" +
+            "• Fill answers taps each empty cell, then its number button — roughly 25–40 seconds for a full extreme board.\n" +
+            "• The game's own number-pad buttons are used whenever accessibility exposes them; manual Setup pad is only a fallback.\n" +
             "• If the mistake counter goes up, Fill stops and taps Undo.\n" +
             "• Fill answers re-reads the board every time, so it is safe after a new game.\n" +
             "• Tap Done to clear the old answers before starting the next puzzle.\n" +
-            "• Turn off Pencil / Fast Pencil in the game before Fill answers.\n" +
-            "• The box snaps to the board's border, so you only need to place it roughly.\n" +
-            "• Everything runs on-device. No network permission, no accounts, no ads.\n" +
-            "• Keep the bubble off the board and number pad while scanning and filling."
+            "• Pencil notes are ignored automatically, but turning Pencil / Fast Pencil off gives the cleanest scan.\n" +
+            "• Keep the whole board visible on screen while scanning.\n" +
+            "• Everything runs on-device. No network permission, no accounts, no ads."
         ))
 
         root.addView(TextView(this).apply {
-            text = "Sudoku Overlay v1.3 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
+            text = "Sudoku Overlay v1.4 · built by Inkflow-Gab · open source on GitHub, APK built by GitHub Actions."
             textSize = 12f
             setTextColor(0xFF64748B.toInt())
             setPadding(0, dp(20f), 0, 0)

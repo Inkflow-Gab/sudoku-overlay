@@ -21,10 +21,10 @@ import kotlin.math.max
 /**
  * Reads a 9x9 Sudoku board from a full-screen capture.
  *
- * The overlay box is expected to be roughly around the board. The ten grid lines
- * are detected first, then each row is OCR'd as one strip. That is roughly nine
- * recognitions instead of eighty-one, and any cell the strip misses is retried
- * on its own.
+ * The ten grid lines are found automatically anywhere on screen, then each row
+ * is OCR'd as one strip on both a grayscale and a black/white image. That is
+ * far cheaper than eighty-one cell recognitions, and any cell the strips miss or
+ * disagree on is retried on its own.
  */
 class GridReader(context: Context) : Closeable {
 
@@ -55,14 +55,23 @@ class GridReader(context: Context) : Closeable {
     private val recognizer: TextRecognizer =
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
-    fun read(full: Bitmap, box: Rect): Result {
+    fun read(full: Bitmap, box: Rect): Result = readInternal(full, box, strict = true)
+
+    /**
+     * Reads a board for verification. Unlike [read], a cell that cannot be read
+     * is returned as 0 instead of rejecting the whole board, so Fill can retry
+     * exactly the cells the game did not accept.
+     */
+    fun readLenient(full: Bitmap, box: Rect): Result = readInternal(full, box, strict = false)
+
+    private fun readInternal(full: Bitmap, box: Rect, strict: Boolean): Result {
         val safe = Rect(box)
         if (safe.left < 0) safe.left = 0
         if (safe.top < 0) safe.top = 0
         if (safe.right > full.width) safe.right = full.width
         if (safe.bottom > full.height) safe.bottom = full.height
         if (safe.width() < 60 || safe.height() < 60) {
-            return Result(null, 0, "The scan box is too small. Tap Align.")
+            return Result(null, 0, "The screen capture is too small. Try again.")
         }
 
         val w = safe.width()
@@ -88,20 +97,22 @@ class GridReader(context: Context) : Closeable {
             for (i in gray.indices) gray[i] = 255 - gray[i]
         }
 
-        val detected = detectGrid(gray, w, h)
+        // 28 is the normal threshold. 18 catches faint borders, e.g. when the
+        // game dims the board behind a dialog.
+        val detected = detectGrid(gray, w, h, 28) ?: detectGrid(gray, w, h, 18)
         if (detected == null) {
             return Result(
                 null,
                 0,
-                "Couldn't find the 9×9 grid. Put the box tightly around the board and retry."
+                "Couldn't find the 9×9 board. Keep the whole board on screen and tap Scan."
             )
         }
         val grid = detected.toRect()
-        if (grid.width() < w * 0.35f || grid.height() < h * 0.35f) {
+        if (grid.width() < w * 0.25f || grid.height() < h * 0.25f) {
             return Result(
                 null,
                 0,
-                "Couldn't find the grid border. Align the box around the board and retry."
+                "Couldn't find the board border. Keep the whole board on screen and tap Scan."
             )
         }
         val gridFull = Rect(
@@ -115,13 +126,19 @@ class GridReader(context: Context) : Closeable {
             "grid=${gridFull.left},${gridFull.top},${gridFull.right},${gridFull.bottom} dark=$darkTheme"
         )
 
-        val norm = IntArray(gray.size)
+        val bg = medianBackground(gray)
+        val binaryThreshold = (bg - 70).coerceIn(40, 200)
+        val binaryPixels = pixels
+        val normalizedPixels = IntArray(gray.size)
         for (i in gray.indices) {
             val v = gray[i]
-            norm[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            normalizedPixels[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            binaryPixels[i] = if (v <= binaryThreshold) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
         }
         val normalized = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        normalized.setPixels(norm, 0, w, 0, 0, w, h)
+        normalized.setPixels(normalizedPixels, 0, w, 0, 0, w, h)
+        val binary = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        binary.setPixels(binaryPixels, 0, w, 0, 0, w, h)
 
         val cellW = grid.width() / 9f
         val cellH = grid.height() / 9f
@@ -131,7 +148,11 @@ class GridReader(context: Context) : Closeable {
         val unknownCells = mutableListOf<String>()
 
         try {
-            val rowDigits = recognizeRows(normalized, detected, cellW, cellH)
+            // Two independent row passes: grayscale and a hard black/white
+            // threshold. Disagreements are re-read cell by cell, so one noisy
+            // OCR pass cannot silently put a wrong clue on the board.
+            val rowGray = recognizeRows(normalized, detected, cellW, cellH)
+            val rowBinary = recognizeRows(binary, detected, cellW, cellH)
             for (row in 0 until 9) {
                 for (col in 0 until 9) {
                     val left = grid.left + col * cellW
@@ -146,9 +167,25 @@ class GridReader(context: Context) : Closeable {
                     }
 
                     val index = row * 9 + col
-                    var digit = rowDigits[index]
-                    if (digit !in 1..9) {
-                        digit = recognizeCell(normalized, w, h, left, top, cellW, cellH)
+                    // Small multiple digits are pencil notes, not clues.
+                    if (rowGray.notes[index] || rowBinary.notes[index]) continue
+
+                    val a = rowGray.digits[index]
+                    val b = rowBinary.digits[index]
+                    val digit = when {
+                        a in 1..9 && b in 1..9 && a == b -> a
+                        a in 1..9 && b in 1..9 -> {
+                            val c = recognizeCell(normalized, w, h, left, top, cellW, cellH)
+                            val d = recognizeCell(binary, w, h, left, top, cellW, cellH)
+                            majority(a, b, c, d)
+                        }
+                        a in 1..9 -> a
+                        b in 1..9 -> b
+                        else -> {
+                            val c = recognizeCell(normalized, w, h, left, top, cellW, cellH)
+                            val d = recognizeCell(binary, w, h, left, top, cellW, cellH)
+                            if (c in 1..9 && c == d) c else 0
+                        }
                     }
                     if (digit in 1..9) {
                         puzzle[index] = digit
@@ -161,19 +198,21 @@ class GridReader(context: Context) : Closeable {
             }
         } finally {
             normalized.recycle()
+            binary.recycle()
         }
 
-        val duplicates = findDuplicates(puzzle)
+        var duplicates = findDuplicates(puzzle)
         if (duplicates.isNotEmpty()) {
             Log.w(TAG, "duplicate readings at ${duplicates.joinToString()}")
-            // A single bad cell is common; re-read the conflicting cells one by one.
-            normalizedForRetry(gray, w, h, grid, cellW, cellH, puzzle, duplicates)
-            val stillBad = findDuplicates(puzzle)
-            if (stillBad.isNotEmpty()) {
+            // A single bad cell is common; re-read the conflicting cells on both
+            // images and keep the value both passes agree on.
+            rereadCells(normalizedFor(gray, w, h), binaryFor(gray, w, h, bg), grid, cellW, cellH, puzzle, duplicates)
+            duplicates = findDuplicates(puzzle)
+            if (duplicates.isNotEmpty() && strict) {
                 return Result(
                     null,
                     givens,
-                    "Two cells were read as the same digit. Align the box and scan again.",
+                    "Two cells were read as the same digit. Keep the board clear and scan again.",
                     true,
                     gridFull
                 )
@@ -181,22 +220,22 @@ class GridReader(context: Context) : Closeable {
         }
 
         Log.d(TAG, "givens=$givens unknown=$unknown puzzle=${puzzleString(puzzle)}")
-        if (unknown > 0) {
+        if (unknown > 0 && strict) {
             val cells = unknownCells.take(4).joinToString(", ")
             val suffix = if (unknownCells.size > 4) "…" else ""
             return Result(
                 null,
                 givens,
-                "Couldn't read $unknown filled cell(s) ($cells$suffix). Align the box and scan again.",
+                "Couldn't read $unknown filled cell(s) ($cells$suffix). Keep the board clear and scan again.",
                 true,
                 gridFull
             )
         }
-        if (givens < 17) {
+        if (givens < 17 && strict) {
             return Result(
                 null,
                 givens,
-                "Only $givens clues were found, which is too few. Align the box and scan again.",
+                "Only $givens clues were found, which is too few. Keep the whole board on screen and scan again.",
                 true,
                 gridFull
             )
@@ -204,17 +243,21 @@ class GridReader(context: Context) : Closeable {
         return Result(puzzle, givens, null, true, gridFull)
     }
 
+    private data class RowScan(val digits: IntArray, val notes: BooleanArray)
+
     /**
      * One OCR pass per board row. The row is cropped inside the grid lines so the
      * recognizer only sees digits. Elements are assigned to a cell by their center.
+     * Digits much smaller than a cell are pencil notes and mark the cell as empty.
      */
     private fun recognizeRows(
         normalized: Bitmap,
         grid: DetectedGrid,
         cellW: Float,
         cellH: Float
-    ): IntArray {
-        val result = IntArray(81)
+    ): RowScan {
+        val digits = IntArray(81)
+        val notes = BooleanArray(81)
         val boardW = normalized.width
         val boardH = normalized.height
         for (row in 0 until 9) {
@@ -263,8 +306,9 @@ class GridReader(context: Context) : Closeable {
                         for (element in line.elements) {
                             val digit = parseSingleDigit(element.text) ?: continue
                             val b = element.boundingBox ?: continue
-                            if (b.width() > cellW * 0.85f * scale) continue
-                            if (b.height() > cellH * 0.85f * scale) continue
+                            val widthRatio = b.width() / (cellW * scale)
+                            val heightRatio = b.height() / (cellH * scale)
+                            if (widthRatio > 0.85f || heightRatio > 0.85f) continue
                             val cx = left + b.exactCenterX() / scale
                             val cy = top + b.exactCenterY() / scale
                             val col = ((cx - grid.left) / cellW).toInt()
@@ -274,13 +318,24 @@ class GridReader(context: Context) : Closeable {
                             val dx = abs(cx - cellCenterX)
                             if (dx > cellW * 0.32f) continue
                             if (abs(cy - cellCenterY) > cellH * 0.30f) continue
-                            candidates.getOrPut(row * 9 + col) { mutableListOf() }
+                            val index = row * 9 + col
+                            // A clue digit fills roughly half of a cell. Pencil
+                            // notes are much smaller, so ignore them.
+                            if (heightRatio < 0.30f || widthRatio < 0.07f) {
+                                notes[index] = true
+                                continue
+                            }
+                            candidates.getOrPut(index) { mutableListOf() }
                                 .add(digit to dx)
                         }
                     }
                 }
                 for ((index, list) in candidates) {
-                    result[index] = list.minByOrNull { it.second }?.first ?: 0
+                    if (list.size > 1) {
+                        notes[index] = true
+                    } else {
+                        digits[index] = list[0].first
+                    }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "row $row OCR failed", t)
@@ -288,47 +343,73 @@ class GridReader(context: Context) : Closeable {
                 scaled.recycle()
             }
         }
-        return result
+        return RowScan(digits, notes)
+    }
+
+    private fun majority(a: Int, b: Int, c: Int, d: Int): Int {
+        val counts = mutableMapOf<Int, Int>()
+        for (value in intArrayOf(a, b, c, d)) {
+            if (value in 1..9) counts[value] = (counts[value] ?: 0) + 1
+        }
+        val best = counts.maxByOrNull { it.value } ?: return 0
+        return if (best.value >= 2) best.key else 0
+    }
+
+    private fun normalizedFor(gray: IntArray, w: Int, h: Int): Bitmap {
+        val pixels = IntArray(gray.size)
+        for (i in gray.indices) {
+            val v = gray[i]
+            pixels[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+        return bitmap
+    }
+
+    private fun binaryFor(gray: IntArray, w: Int, h: Int, bg: Int): Bitmap {
+        val threshold = (bg - 70).coerceIn(40, 200)
+        val pixels = IntArray(gray.size)
+        for (i in gray.indices) {
+            pixels[i] = if (gray[i] <= threshold) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+        return bitmap
     }
 
     /**
-     * Rebuilds a small normalized crop just for the conflicting cells. This is
-     * only used when the row pass produced a duplicate digit.
+     * Re-reads duplicated cells on both the grayscale and binary images. The cell
+     * is only changed when a value is supported by at least two readings.
      */
-    private fun normalizedForRetry(
-        gray: IntArray,
-        w: Int,
-        h: Int,
+    private fun rereadCells(
+        normalized: Bitmap,
+        binary: Bitmap,
         grid: Rect,
         cellW: Float,
         cellH: Float,
         puzzle: IntArray,
         cells: Set<Int>
     ) {
-        val norm = IntArray(gray.size)
-        for (i in gray.indices) {
-            val v = gray[i]
-            norm[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
-        }
-        val normalized = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        normalized.setPixels(norm, 0, w, 0, 0, w, h)
         try {
             for (index in cells) {
                 val row = index / 9
                 val col = index % 9
-                val digit = recognizeCell(
-                    normalized,
-                    w,
-                    h,
-                    grid.left + col * cellW,
-                    grid.top + row * cellH,
-                    cellW,
-                    cellH
-                )
-                if (digit in 1..9) puzzle[index] = digit
+                val left = grid.left + col * cellW
+                val top = grid.top + row * cellH
+                val a = recognizeCell(normalized, normalized.width, normalized.height, left, top, cellW, cellH)
+                val b = recognizeCell(binary, binary.width, binary.height, left, top, cellW, cellH)
+                val merged = when {
+                    a in 1..9 && b in 1..9 && a == b -> a
+                    a in 1..9 && b in 1..9 -> majority(a, b, puzzle[index], 0)
+                    a in 1..9 -> a
+                    b in 1..9 -> b
+                    else -> 0
+                }
+                if (merged in 1..9) puzzle[index] = merged
             }
         } finally {
             normalized.recycle()
+            binary.recycle()
         }
     }
 
@@ -535,6 +616,10 @@ class GridReader(context: Context) : Closeable {
         return result
     }
 
+    /**
+     * Detects a digit by local contrast against the cell's own background. This
+     * stays correct when the game highlights a row, column or selected cell.
+     */
     private fun hasInk(
         gray: IntArray,
         width: Int,
@@ -548,16 +633,31 @@ class GridReader(context: Context) : Closeable {
         val top = topF.toInt().coerceIn(0, height - 1)
         val right = (leftF + wF).toInt().coerceIn(left + 1, width)
         val bottom = (topF + hF).toInt().coerceIn(top + 1, height)
-        var dark = 0
-        var total = 0
+        val total = (right - left) * (bottom - top)
+        if (total <= 0) return false
+
+        val histogram = IntArray(256)
         for (y in top until bottom) {
-            val rowOffset = y * width
-            for (x in left until right) {
-                if (gray[rowOffset + x] < 120) dark++
-                total++
+            val offset = y * width
+            for (x in left until right) histogram[gray[offset + x]]++
+        }
+        var seen = 0
+        var background = 128
+        for (value in 0..255) {
+            seen += histogram[value]
+            if (seen >= total / 2) {
+                background = value
+                break
             }
         }
-        return total > 0 && dark.toFloat() / total >= 0.012f
+        var different = 0
+        for (y in top until bottom) {
+            val offset = y * width
+            for (x in left until right) {
+                if (abs(gray[offset + x] - background) > 55) different++
+            }
+        }
+        return different.toFloat() / total >= 0.018f
     }
 
     private fun recognizeCell(
@@ -655,45 +755,82 @@ class GridReader(context: Context) : Closeable {
         }
     }
 
+    private data class LineRun(
+        val lines: IntArray,
+        val gap: Double,
+        val consistency: Double,
+        val span: Int
+    )
+
     /**
-     * Finds ten evenly spaced grid lines. The crop usually contains extra text
-     * (toolbar, number pad, status bar), so simply taking the first and last
-     * candidates would stretch the grid. Instead, try every run of ten lines and
-     * keep the one whose spacing is most consistent.
+     * Finds ten evenly spaced grid lines. Longest-run scoring is used instead
+     * of raw dark-pixel counts: a board line is a single continuous run across
+     * the board, while digits and toolbar icons only produce short runs. That
+     * keeps detection correct on boards with many filled cells, where a row of
+     * digits can otherwise look like a grid line.
      */
-    private fun detectGrid(gray: IntArray, width: Int, height: Int): DetectedGrid? {
+    private fun detectGrid(gray: IntArray, width: Int, height: Int, difference: Int): DetectedGrid? {
         val background = medianBackground(gray)
         val colScore = IntArray(width)
         val rowScore = IntArray(height)
+        for (x in 0 until width) {
+            var run = 0
+            for (y in 0 until height) {
+                if (abs(gray[y * width + x] - background) > difference) {
+                    run++
+                    if (run > colScore[x]) colScore[x] = run
+                } else {
+                    run = 0
+                }
+            }
+        }
         for (y in 0 until height) {
             val offset = y * width
+            var run = 0
             for (x in 0 until width) {
-                if (abs(gray[offset + x] - background) > 28) {
-                    colScore[x]++
-                    rowScore[y]++
+                if (abs(gray[offset + x] - background) > difference) {
+                    run++
+                    if (run > rowScore[y]) rowScore[y] = run
+                } else {
+                    run = 0
                 }
             }
         }
 
-        val colThreshold = max(height * 0.18f, 30f)
-        val rowThreshold = max(width * 0.18f, 30f)
+        // A real grid line spans most of the board. Digits are much shorter.
+        val colThreshold = max(height * 0.20f, 120f)
+        val rowThreshold = max(width * 0.20f, 120f)
         val colCandidates = clusterIndices((0 until width).filter { colScore[it] > colThreshold })
         val rowCandidates = clusterIndices((0 until height).filter { rowScore[it] > rowThreshold })
-        val cols = bestTenLines(colCandidates) ?: return null
-        val rows = bestTenLines(rowCandidates) ?: return null
+        val colRuns = lineRuns(colCandidates)
+        val rowRuns = lineRuns(rowCandidates)
+        if (colRuns.isEmpty() || rowRuns.isEmpty()) return null
 
-        val grid = DetectedGrid(cols, rows)
-        val rect = grid.toRect()
-        if (rect.width() < width * 0.35f || rect.height() < height * 0.35f) return null
-        val ratio = rect.width().toFloat() / rect.height().toFloat()
-        if (ratio !in 0.72f..1.38f) return null
-        return grid
+        var best: DetectedGrid? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (col in colRuns) {
+            for (row in rowRuns) {
+                if (col.span < width * 0.25f || row.span < height * 0.25f) continue
+                val ratio = col.span.toFloat() / row.span.toFloat()
+                if (ratio !in 0.85f..1.18f) continue
+                val gapDiff = abs(col.gap - row.gap) / max(col.gap, row.gap)
+                if (gapDiff > 0.06) continue
+                // Prefer a square board with even spacing and a large span.
+                val score = 1000.0 - (col.consistency + row.consistency) * 800.0 -
+                    gapDiff * 700.0 - abs(1.0 - ratio) * 900.0 +
+                    (col.span + row.span) * 0.02
+                if (score > bestScore) {
+                    bestScore = score
+                    best = DetectedGrid(col.lines, row.lines)
+                }
+            }
+        }
+        return best
     }
 
-    private fun bestTenLines(lines: List<Int>): IntArray? {
-        if (lines.size < 10) return null
-        var best: IntArray? = null
-        var bestScore = Double.MAX_VALUE
+    private fun lineRuns(lines: List<Int>): List<LineRun> {
+        if (lines.size < 10) return emptyList()
+        val result = mutableListOf<LineRun>()
         for (start in 0..lines.size - 10) {
             val seq = IntArray(10) { lines[start + it] }
             val span = seq[9] - seq[0]
@@ -704,15 +841,10 @@ class GridReader(context: Context) : Closeable {
                 maxDeviation = max(maxDeviation, abs((seq[i] - seq[i - 1]) - gap))
             }
             val consistency = maxDeviation / gap
-            if (consistency > 0.16) continue
-            // Prefer the widest, most evenly spaced run (the board, not small text).
-            val score = consistency * 1000.0 - span * 0.001
-            if (score < bestScore) {
-                bestScore = score
-                best = seq
-            }
+            if (consistency > 0.18) continue
+            result.add(LineRun(seq, gap, consistency, span))
         }
-        return best
+        return result
     }
 
     private fun findDuplicates(puzzle: IntArray): Set<Int> {

@@ -106,12 +106,10 @@ class SolverService : Service() {
     private var screenW = 0
     private var screenH = 0
     private var boxRect = RectF()
-    private var hasBox = false
     private var puzzle: IntArray? = null
     private var solution: IntArray? = null
     private var solutionRect: RectF? = null
 
-    private var adjustMode = false
     private var scanning = false
     private var autoFilling = false
     private var calibrating = false
@@ -269,29 +267,12 @@ class SolverService : Service() {
 
     private fun showOverlays() {
         if (controlView != null || gridView != null) return
-        if (!hasBox) {
-            val top = screenH * 0.08f
-            val bottom = screenH * 0.85f
-            boxRect = RectF(0f, top, screenW.toFloat(), bottom)
-            hasBox = true
-        }
+        // Scan always uses the whole screen. The box is only a fallback drawing
+        // surface; the detected board rectangle supplies the real digit positions.
+        boxRect = RectF(0f, 0f, screenW.toFloat(), screenH.toFloat())
 
         val view = GridOverlayView(this).apply {
             box = boxRect
-            adjustMode = false
-            onBoxChanged = { updated ->
-                boxRect = RectF(updated)
-                hasBox = true
-                if (this@SolverService.puzzle != null || this@SolverService.solution != null) {
-                    this@SolverService.puzzle = null
-                    this@SolverService.solution = null
-                    this@SolverService.solutionRect = null
-                    this.puzzle = null
-                    this.solution = null
-                    this.solutionRect = null
-                    setStatus("Box moved — scan again.", MUTED)
-                }
-            }
             onPadTapped = { digit, x, y -> handlePadTap(digit, x, y) }
         }
         gridView = view
@@ -444,8 +425,7 @@ class SolverService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        row.addView(ghostButton("Align") { toggleAdjust() })
-        row.addView(ghostButton("Pad") { startPadCalibration() })
+        row.addView(ghostButton("Setup pad") { startPadCalibration() })
         row.addView(ghostButton("Exit") { stopSelf() })
         return row
     }
@@ -601,10 +581,6 @@ class SolverService : Service() {
             gridView?.calibrationPoints = emptyMap()
             pendingPad.clear()
         }
-        if (adjustMode) {
-            adjustMode = false
-            gridView?.adjustMode = false
-        }
         updateGridTouchability()
         pendingFill = false
         clearAnswers()
@@ -616,32 +592,13 @@ class SolverService : Service() {
     private fun updateGridTouchability() {
         val view = gridView ?: return
         val params = gridParams ?: return
-        val touchable = adjustMode || calibrating
+        val touchable = calibrating
         params.flags = if (touchable) {
             BASE_FLAGS
         } else {
             BASE_FLAGS or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
         runCatching { windowManager.updateViewLayout(view, params) }
-    }
-
-    private fun toggleAdjust() {
-        if (scanning || autoFilling) {
-            setStatus("Wait for the current action", CYAN)
-            return
-        }
-        if (calibrating) {
-            setStatus("Finish number-pad setup first", CYAN)
-            return
-        }
-        adjustMode = !adjustMode
-        gridView?.adjustMode = adjustMode
-        updateGridTouchability()
-        if (adjustMode) {
-            setStatus("Drag the box, then tap Align", CYAN)
-        } else {
-            setStatus("Box locked · tap Scan", MUTED)
-        }
     }
 
     private fun scanBoard(thenFill: Boolean = false) {
@@ -657,16 +614,12 @@ class SolverService : Service() {
             setStatus("Finish number-pad setup first", CYAN)
             return
         }
-        if (adjustMode) {
-            setStatus("Tap Align to lock the box", CYAN)
-            return
-        }
         val view = gridView ?: return
-        if (!hasBox || boxRect.width() < dp(90f)) {
-            setStatus("Tap Align and draw the grid box", RED)
+        if (screenW <= 0 || screenH <= 0) {
+            setStatus("Screen capture is not ready", RED)
             return
         }
-        val box = RectF(boxRect)
+        val box = RectF(0f, 0f, screenW.toFloat(), screenH.toFloat())
         pendingFill = thenFill
         // Never let last game's answers linger over a new board.
         clearAnswers()
@@ -736,16 +689,16 @@ class SolverService : Service() {
 
                 val analysis = withContext(Dispatchers.Default) { SudokuSolver.analyze(readPuzzle) }
                 if (analysis.solutions == 0) {
-                    setStatus("No solution — a digit was misread. Align and rescan.", RED)
+                    setStatus("No solution — a digit was misread. Scan again.", RED)
                     return@launch
                 }
                 if (analysis.solutions > 1) {
-                    setStatus("Ambiguous board — a clue was misread. Align and rescan.", RED)
+                    setStatus("Ambiguous board — a clue was misread. Scan again.", RED)
                     return@launch
                 }
                 val solved = analysis.solution
                 if (solved == null) {
-                    setStatus("Could not solve the board. Align and rescan.", RED)
+                    setStatus("Could not solve the board. Scan again.", RED)
                     return@launch
                 }
 
@@ -761,25 +714,22 @@ class SolverService : Service() {
                 solutionRect = renderRect
                 view.solutionRect = renderRect
 
-                val keepManual = padManual && padPoints.size == 9
-                // The game's accessibility tree is free and exact. Only fall back
-                // to OCR when it does not expose the pad.
+                // Read the game's own pad whenever it is available. Its bounds
+                // are exact and follow any layout change. Manual calibration is
+                // kept only as a fallback for games that hide the pad from
+                // accessibility.
                 val gridBottomScreen = (
                     (read.gridRect?.bottom ?: boxInImage.bottom).toFloat() *
                         screenH / shot.height.coerceAtLeast(1)
                 ).toInt()
-                val livePad = if (keepManual) {
-                    null
-                } else {
-                    AutoFillService.instance?.findNumberPad(gridBottomScreen)
-                        ?.takeIf { it.size == 9 }
-                }
-                val autoPad = if (keepManual || livePad != null) {
-                    null
-                } else {
+                val livePad = AutoFillService.instance?.findNumberPad(gridBottomScreen)
+                    ?.takeIf { it.size == 9 }
+                val autoPad = if (livePad == null) {
                     withContext(Dispatchers.Default) {
                         reader.detectNumberPad(shot, read.gridRect ?: boxInImage)
                     }
+                } else {
+                    null
                 }
                 if (livePad != null) {
                     Log.d(
@@ -798,24 +748,22 @@ class SolverService : Service() {
                     )
                 }
                 when {
-                    keepManual -> {
-                        setStatus("Solved in ${elapsed(startedAt)} · tap Fill", GREEN_BRIGHT)
-                    }
                     livePad != null -> {
-                        padPoints = livePad.toMutableMap()
-                        padManual = false
+                        if (!padManual) padPoints = livePad.toMutableMap()
                         setStatus("Solved in ${elapsed(startedAt)} · tap Fill", GREEN_BRIGHT)
                     }
                     autoPad != null && autoPad.size == 9 -> {
-                        padPoints = autoPad.toMutableMap()
-                        padManual = false
+                        if (!padManual) {
+                            padPoints = autoPad.toMutableMap()
+                            padManual = false
+                        }
                         setStatus("Solved in ${elapsed(startedAt)} · tap Fill", GREEN_BRIGHT)
                     }
                     padPoints.size == 9 -> {
                         setStatus("Solved in ${elapsed(startedAt)} · tap Fill", GREEN_BRIGHT)
                     }
                     else -> {
-                        setStatus("Solved in ${elapsed(startedAt)} · tap Pad once", GREEN_BRIGHT)
+                        setStatus("Solved in ${elapsed(startedAt)} · tap Setup pad", GREEN_BRIGHT)
                     }
                 }
                 success = true
@@ -845,6 +793,22 @@ class SolverService : Service() {
         val right = (box.right * sx).roundToInt().coerceIn(left + 2, imageW)
         val bottom = (box.bottom * sy).roundToInt().coerceIn(top + 2, imageH)
         return Rect(left, top, right, bottom)
+    }
+
+    /** Captures the game without the overlay, then restores the overlay. */
+    private suspend fun captureClean(): Bitmap? {
+        val view = gridView
+        val control = controlView
+        view?.visibility = View.INVISIBLE
+        control?.visibility = View.INVISIBLE
+        return try {
+            // Give the compositor time to remove both overlay windows.
+            delay(180)
+            captureBitmap(fresh = true)
+        } finally {
+            view?.visibility = View.VISIBLE
+            control?.visibility = View.VISIBLE
+        }
     }
 
     private suspend fun captureBitmap(fresh: Boolean = true): Bitmap? = withContext(Dispatchers.IO) {
@@ -901,21 +865,12 @@ class SolverService : Service() {
             setStatus("Wait for the scan to finish", CYAN)
             return
         }
-        if (adjustMode) {
-            setStatus("Tap Align to lock the box", CYAN)
-            return
-        }
         if (calibrating) {
             setStatus("Finish number-pad setup first", CYAN)
             return
         }
         if (AutoFillService.instance == null) {
             setStatus("Enable Accessibility, then tap Fill", RED)
-            openPanel()
-            return
-        }
-        if (!hasBox || boxRect.width() < dp(90f)) {
-            setStatus("Tap Align and draw the grid box", RED)
             openPanel()
             return
         }
@@ -967,16 +922,16 @@ class SolverService : Service() {
                 }
             )
         }
-        // A manual calibration is the user's explicit truth; never let a noisy
-        // accessibility row override it. Otherwise use the game's own buttons.
+        // The game's own button bounds are exact, so they win. A manual
+        // calibration is only used when accessibility cannot expose the pad.
+        val usingLivePad = livePad != null && livePad.size == 9
         val pad = when {
-            padManual && padPoints.size == 9 -> padPoints.toMap()
-            livePad != null && livePad.size == 9 -> livePad
+            usingLivePad -> livePad
             padPoints.size == 9 -> padPoints.toMap()
             else -> null
         }
         if (pad == null) {
-            setStatus("Number pad not found · tap Pad once", CYAN)
+            setStatus("Number pad not found · tap Setup pad", CYAN)
             startPadCalibration()
             return
         }
@@ -986,7 +941,7 @@ class SolverService : Service() {
                 point.y <= boardBottom + dp(6f)
         }
         if (padLooksWrong) {
-            setStatus("Pad points look wrong · tap Pad", RED)
+            setStatus("Pad points look wrong · tap Setup pad", RED)
             openPanel()
             return
         }
@@ -1020,33 +975,39 @@ class SolverService : Service() {
 
                 val cellW = box.width() / 9f
                 val cellH = box.height() / 9f
+                var currentPad = pad
                 for ((index, value) in empties) {
+                    // The pad can move when the game recomposes its bottom bar.
+                    // Refresh the game's own bounds regularly instead of trusting
+                    // one snapshot for the whole board.
+                    if (usingLivePad && done > 0 && done % 6 == 0) {
+                        val refreshed = accessibility.findNumberPad(boardBottom.toInt())
+                        if (refreshed != null && refreshed.size == 9) {
+                            currentPad = refreshed
+                        }
+                    }
                     val row = index / 9
                     val col = index % 9
                     val cellX = box.left + (col + 0.5f) * cellW
                     val cellY = box.top + (row + 0.5f) * cellH
-                    val cellTapped = withTimeoutOrNull(1500) {
-                        accessibility.tap(cellX, cellY)
-                    } ?: false
-                    if (!cellTapped) {
+                    if (!tapWithRetry(accessibility, cellX, cellY)) {
                         throw IllegalStateException("the system refused a tap")
                     }
-                    delay(180)
-                    val padPoint = pad[value]
+                    // Let the game finish selecting the cell before the digit.
+                    delay(230)
+                    val padPoint = currentPad[value]
                         ?: throw IllegalStateException("no pad button for $value")
-                    val padTapped = withTimeoutOrNull(1500) {
-                        accessibility.tap(padPoint.x, padPoint.y)
-                    } ?: false
-                    if (!padTapped) {
+                    if (!tapWithRetry(accessibility, padPoint.x, padPoint.y)) {
                         throw IllegalStateException("the system refused a tap")
                     }
-                    delay(130)
+                    // Let the digit animation finish before the next cell tap.
+                    delay(160)
                     done++
                     if (done % 3 == 0 || done == total) {
                         setStatus("Fill $done/$total", CYAN)
                     }
 
-                    val shouldCheck = fastGuard || done % 5 == 0 || done == total
+                    val shouldCheck = fastGuard || done % 2 == 0 || done == total
                     if (shouldCheck) {
                         val current = accessibility.readMistakes()
                             ?: readMistakesFromScreen(gridBox.top.toInt())
@@ -1068,7 +1029,88 @@ class SolverService : Service() {
                         }
                     }
                 }
-                setStatus("Filled $total in ${elapsed(startedAt)}", GREEN_BRIGHT)
+
+                // Final check: read the board back with the overlay hidden and
+                // compare every cell that Fill was supposed to enter. If a tap
+                // was lost and the cell is still empty, retry just that cell.
+                setStatus("Checking filled board…", CYAN)
+                val verifier = gridReader ?: GridReader(this@SolverService).also { gridReader = it }
+                var verified = false
+                var remaining: IntArray? = null
+                for (round in 0 until 2) {
+                    delay(if (round == 0) 320 else 380)
+                    val shot = captureClean() ?: break
+                    val check = try {
+                        withContext(Dispatchers.Default) {
+                            verifier.readLenient(shot, Rect(0, 0, shot.width, shot.height))
+                        }
+                    } finally {
+                        shot.recycle()
+                    }
+                    val readBack = check.puzzle
+                    if (check.error != null || readBack == null) {
+                        Log.w(TAG, "verify read failed: ${check.error}")
+                        break
+                    }
+                    val wrong = mutableListOf<Int>()
+                    for (i in 0 until 81) {
+                        if (given[i] != 0) continue
+                        if (readBack[i] != solved[i]) wrong.add(i)
+                    }
+                    if (wrong.isEmpty()) {
+                        verified = true
+                        break
+                    }
+                    if (round == 1) {
+                        remaining = wrong.toIntArray()
+                        break
+                    }
+                    val emptyCells = wrong.filter { readBack[it] == 0 }
+                    if (emptyCells.isEmpty()) {
+                        // A visible but different digit is reported, never
+                        // overwritten, so the helper cannot create a mistake.
+                        remaining = wrong.toIntArray()
+                        break
+                    }
+                    setStatus("Retrying ${emptyCells.size} cell(s)…", CYAN)
+                    if (usingLivePad) {
+                        accessibility.findNumberPad(boardBottom.toInt())
+                            ?.takeIf { it.size == 9 }
+                            ?.let { currentPad = it }
+                    }
+                    for (i in emptyCells) {
+                        val row = i / 9
+                        val col = i % 9
+                        val cellX = box.left + (col + 0.5f) * cellW
+                        val cellY = box.top + (row + 0.5f) * cellH
+                        if (!tapWithRetry(accessibility, cellX, cellY)) break
+                        delay(230)
+                        val point = currentPad[solved[i]] ?: break
+                        if (!tapWithRetry(accessibility, point.x, point.y)) break
+                        delay(160)
+                    }
+                }
+                when {
+                    verified -> {
+                        setStatus(
+                            "Filled & verified $total in ${elapsed(startedAt)}",
+                            GREEN_BRIGHT
+                        )
+                    }
+                    remaining != null -> {
+                        val cells = remaining!!.take(3)
+                            .joinToString(", ") { "R${it / 9 + 1}C${it % 9 + 1}" }
+                        setStatus("Filled $total · check $cells", RED)
+                        toast("Check the filled board")
+                        openPanel()
+                    }
+                    else -> {
+                        setStatus(
+                            "Filled $total in ${elapsed(startedAt)} · not verified",
+                            GREEN_BRIGHT
+                        )
+                    }
+                }
             } catch (t: Throwable) {
                 setStatus("Fill stopped: ${t.message ?: "failed"}", RED)
                 toast("Fill stopped")
@@ -1083,10 +1125,20 @@ class SolverService : Service() {
         }
     }
 
+    /**
+     * A gesture callback is occasionally lost while the game is animating. One
+     * retry avoids stopping a fill for a tap that never reached the app.
+     */
+    private suspend fun tapWithRetry(accessibility: AutoFillService, x: Float, y: Float): Boolean {
+        if (withTimeoutOrNull(1500) { accessibility.tap(x, y) } == true) return true
+        delay(70)
+        return withTimeoutOrNull(1500) { accessibility.tap(x, y) } == true
+    }
+
     /** Tries the accessibility counter first, then a cheap OCR of the top strip. */
     private suspend fun readMistakesFromScreen(gridTop: Int): Int? {
         val shot = try {
-            captureBitmap(fresh = false)
+            captureBitmap(fresh = true)
         } catch (_: Throwable) {
             null
         } ?: return null
@@ -1106,8 +1158,6 @@ class SolverService : Service() {
             return
         }
         val view = gridView ?: return
-        adjustMode = false
-        view.adjustMode = false
         calibrating = true
         calibrationDigit = 1
         pendingPad.clear()
